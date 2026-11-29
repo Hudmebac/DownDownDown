@@ -431,7 +431,9 @@ const WALL = 18;
 
 const PHYS = {
   gravity: 1700,
-  maxFall: 480,
+  // Terminal speed without wings. Deliberately unhurried: the descent should
+  // read as a float first and a plunge second.
+  maxFall: 400,
   speed: 330,
   accelGround: 3000,
   accelAir: 1800,
@@ -446,11 +448,19 @@ const PHYS = {
   dashSpeed: 660,
   dashTime: 0.15,
   dashCooldown: 0.85,
-  glideFall: 130,
-  wingFall: 230,
+  glideFall: 120,
+  wingFall: 200,
+  // Float mode: wings are open on every fall. Jump flares them wider still,
+  // Down folds them and dives.
+  floatFall: 215,
+  diveBonus: 175,
+  diveGravity: 1.55,
   wingDrag: 2600,
-  fallBoost: 100,
-  fallBoostRate: 32,
+  fallBoost: 80,
+  fallBoostRate: 26,
+  // A plunge must be a committed drop: a dive clears this at once, and an
+  // unwinged fall needs about a second and a half to build up to it.
+  plungeFall: 440,
   w: 30,
   h: 38,
   hitInset: 4,
@@ -461,6 +471,11 @@ const SCORE = {
   perfect: 40,
   nearMiss: 25,
   powerup: 60,
+  // A dash that slips through a hazard pays out and reopens the chain window,
+  // so dashing is a combo tool as well as a movement burst.
+  dodge: 35,
+  // Gems taken at plunge speed are worth two chain links instead of one.
+  plungeChain: 2,
   comboStep: 5,
   comboMax: 9,
   comboWindow: 2.6,
@@ -543,7 +558,9 @@ function padScale(size) {
 }
 
 // `hand` is where the steering thumb lives: 'right' puts the pads on the left.
-function touchLayout(hand = 'right', size = 'normal') {
+// Float mode adds a DIVE pad above the jump thumb, since wings are open by
+// default and the only way to speed a fall on a phone is to hold it.
+function touchLayout(hand = 'right', size = 'normal', floatMode = false) {
   const b = TOUCH_PADS;
   const s = padScale(size);
   const height = Math.round(b.height * s);
@@ -561,6 +578,10 @@ function touchLayout(hand = 'right', size = 'normal') {
     dash: { x: dashX, y: y + inset, w: dashW, h: height - inset * 2 },
     jump: { x: jumpX, y, w: jumpW, h: height },
   };
+  if (floatMode) {
+    const diveH = Math.round(height * 0.62);
+    boxes.down = { x: jumpX, y: y - gap - diveH, w: jumpW, h: diveH };
+  }
   if (hand === 'left') {
     // mirror the whole rig so a left-handed player steers with the right thumb
     for (const key of Object.keys(boxes)) {
@@ -1107,7 +1128,7 @@ const freshProfileData = () => ({
   trails: ['ember'],
   char: 'pip',
   trail: 'ember',
-  settings: { music: 0, sfx: 0.7, shake: 1, reduce: 0, hand: 'right', pad: 'normal', audioVersion: 2 },
+  settings: { music: 0, sfx: 0.7, shake: 1, reduce: 0, float: 1, hand: 'right', pad: 'normal', audioVersion: 2 },
   missions: [],
   missionDeck: [],
   missionCooldown: [],
@@ -1355,6 +1376,7 @@ function mergeData(raw) {
   const rawSettings = (raw && raw.settings) || {};
   const settingsVersion = rawSettings.audioVersion || 1;
   data.settings = { ...base.settings, ...rawSettings, audioVersion: 2 };
+  if (rawSettings.float !== undefined) data.settings.float = rawSettings.float ? 1 : 0;
   // Older saves started music on by default; the new default is silent until asked.
   if (settingsVersion < 2 && data.settings.music === 0.45) data.settings.music = 0;
   if (!Array.isArray(data.unlocks) || !data.unlocks.length) data.unlocks = base.unlocks;
@@ -1477,10 +1499,11 @@ const DASH_KEYS = new Set(['Shift', 'k', 'K', 'x', 'X']);
 const PAUSE_KEYS = new Set(['Escape', 'p', 'P']);
 
 class Input {
-  constructor(canvas, handOf, sizeOf) {
+  constructor(canvas, handOf, sizeOf, floatOf) {
     this.canvas = canvas;
     this._handOf = typeof handOf === 'function' ? handOf : () => 'right';
     this._sizeOf = typeof sizeOf === 'function' ? sizeOf : () => 'normal';
+    this._floatOf = typeof floatOf === 'function' ? floatOf : () => false;
     this.keys = new Set();
     this.tapped = new Set();
     this.typed = [];
@@ -1494,9 +1517,10 @@ class Input {
     this.pausePressed = false;
     this.pointer = { x: VIEW.w / 2, y: VIEW.h / 2, down: false, clicked: false };
     this.touchMode = false;
-    this.touch = { left: false, right: false, jump: false, dash: false };
+    this.touch = { left: false, right: false, jump: false, dash: false, down: false };
     this.touchJumpPressed = false;
     this.touchDashPressed = false;
+    this.touchDownPressed = false;
     this.textField = null;
     this.textEnter = false;
     this.textCancel = false;
@@ -1629,14 +1653,19 @@ class Input {
     return size === 'small' || size === 'large' ? size : 'normal';
   }
 
+  get floatMode() {
+    return !!this._floatOf();
+  }
+
   layout() {
-    return touchLayout(this.hand, this.padSize);
+    return touchLayout(this.hand, this.padSize, this.floatMode);
   }
 
   _padAt(p) {
     const boxes = this.layout();
-    for (const name of ['jump', 'dash', 'left', 'right']) {
+    for (const name of ['jump', 'dash', 'down', 'left', 'right']) {
       const b = boxes[name];
+      if (!b) continue;
       if (p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h) return name;
     }
     return null;
@@ -1656,18 +1685,22 @@ class Input {
     let right = false;
     let jump = false;
     let dash = false;
+    let down = false;
     for (const id of this._pointers.keys()) {
       const pad = this._pad.get(id);
       if (pad === 'jump') jump = true;
       else if (pad === 'dash') dash = true;
+      else if (pad === 'down') down = true;
       else if (pad === 'left') left = true;
       else if (pad === 'right') right = true;
     }
     const jumpPressed = jump && !this.touch.jump;
     const dashPressed = dash && !this.touch.dash;
-    this.touch = { left, right, jump, dash };
+    const downPressed = down && !this.touch.down;
+    this.touch = { left, right, jump, dash, down };
     if (jumpPressed) this.touchJumpPressed = true;
     if (dashPressed) this.touchDashPressed = true;
+    if (downPressed) this.touchDownPressed = true;
   }
 
   get axis() {
@@ -1678,15 +1711,16 @@ class Input {
   }
 
   get wantsDown() {
-    return this.down;
+    return this.down || this.touch.down;
   }
 
   get downQueued() {
-    return this.downPressed;
+    return this.downPressed || this.touchDownPressed;
   }
 
   consumeDown() {
     this.downPressed = false;
+    this.touchDownPressed = false;
   }
 
   get wantsJump() {
@@ -1752,6 +1786,7 @@ class Input {
     this.pointer.clicked = false;
     this.touchJumpPressed = false;
     this.touchDashPressed = false;
+    this.touchDownPressed = false;
     this.textEnter = false;
     this.textCancel = false;
     this.tapped.clear();
@@ -1770,9 +1805,10 @@ class Input {
     this._pointers.clear();
     this._pad.clear();
     this.pointer.down = false;
-    this.touch = { left: false, right: false, jump: false, dash: false };
+    this.touch = { left: false, right: false, jump: false, dash: false, down: false };
     this.touchJumpPressed = false;
     this.touchDashPressed = false;
+    this.touchDownPressed = false;
   }
 }
 
@@ -1944,6 +1980,10 @@ class Audio {
       case 'dash':
         this.noise({ dur: 0.2, gain: 0.12, filter: 2200 });
         this.tone({ freq: 180, to: 90, dur: 0.18, type: 'sawtooth', gain: 0.08 });
+        break;
+      case 'dodge':
+        this.tone({ freq: 740, to: 1180, dur: 0.1, type: 'triangle', gain: 0.12 });
+        this.tone({ freq: 1180, to: 1560, dur: 0.12, type: 'sine', gain: 0.07, delay: 0.02 });
         break;
       case 'land':
         this.tone({ freq: 160, to: 90, dur: 0.1, type: 'sine', gain: 0.13 });
@@ -2287,19 +2327,51 @@ class Builder {
 
   plat(x, y, w, type = 'solid', opts = {}) {
     const rng = this.rng;
+    const width = clamp(w, 70, VIEW.w - 100);
+    let range = opts.range || 0;
+    let px = clamp(x, LEFT - 20, RIGHT - width + 20);
+    let kind = type;
+
+    // Two unbreakable ledges stacked one over the other read as a wall and skip
+    // the side-to-side play, so a newcomer is nudged clear of every solid shelf
+    // in its row at once (clearing one can land it on the next). With no room
+    // left on the screen it becomes breakable instead.
+    if (kind === 'solid' || kind === 'bounce') {
+      const stacked = (at) => this.platforms.filter((p) => {
+        if (p.type !== 'solid' && p.type !== 'bounce') return false;
+        const dy = Math.abs(p.y - y);
+        if (dy < 24 || dy > 168) return false;
+        const pRange = p.range || 0;
+        const overlap = Math.min(at + width, p.x + p.w + pRange) - Math.max(at, p.x - pRange);
+        return overlap > Math.min(width, p.w) * 0.45;
+      });
+      const band = stacked(px);
+      if (band.length) {
+        const leftEdge = Math.min(...band.map((p) => p.x - (p.range || 0)));
+        const rightEdge = Math.max(...band.map((p) => p.x + p.w + (p.range || 0)));
+        const options = rightEdge - leftEdge > VIEW.w / 2
+          ? [leftEdge - width - 26, rightEdge + 26]
+          : [rightEdge + 26, leftEdge - width - 26];
+        const spot = options.find((at) => at >= LEFT - 20 && at + width <= RIGHT + 20 && !stacked(at).length);
+        if (spot === undefined) kind = 'crumble';
+        else px = spot;
+      }
+    }
+    if (range) range = Math.max(0, Math.min(range, px - (LEFT - 20), RIGHT + 20 - (px + width)));
+
     this.platforms.push({
-      x: clamp(x, LEFT - 20, RIGHT - w + 20),
+      x: px,
       y,
-      w: clamp(w, 70, VIEW.w - 100),
+      w: width,
       h: 14,
-      type,
+      type: kind,
       broken: false,
       timer: 0,
       shake: 0,
       squash: 0,
       vx: opts.vx || 0,
-      originX: x,
-      range: opts.range || 0,
+      originX: px,
+      range,
       speed: opts.speed || 1,
       phase: opts.phase ?? rng.range(0, TAU),
     });
@@ -2373,13 +2445,30 @@ class Builder {
   }
 
   gem(x, y) {
-    this.pickups.push({ type: 'gem', x, y, baseY: y, r: 11, taken: false, t: this.rng.range(0, TAU) });
+    const px = clamp(x, LEFT, RIGHT);
+    // Keep chains flowing downward: a gem that sits beside another at the same
+    // height is dropped, so lines read as a descent instead of a row.
+    const crowded = this.pickups.some(
+      (p) => p.type === 'gem' && Math.abs(p.y - y) < 34 && Math.abs(p.x - px) < 82
+    );
+    if (crowded) return;
+    this.pickups.push({ type: 'gem', x: px, y, baseY: y, r: 11, taken: false, t: this.rng.range(0, TAU) });
   }
 
   gemLine(x1, y1, x2, y2, n = 3) {
     for (let i = 0; i < n; i++) {
       const t = n === 1 ? 0 : i / (n - 1);
       this.gem(clamp(x1 + (x2 - x1) * t, LEFT, RIGHT), y1 + (y2 - y1) * t);
+    }
+  }
+
+  // A chain that is forgiving to follow but is not a centre line: it hangs off
+  // one side and drifts back inward, so the drop asks for a little steering.
+  gemSway(x, y, n, step, sway = 70, phase = 0) {
+    for (let i = 0; i < n; i++) {
+      const t = n === 1 ? 0 : i / (n - 1);
+      const px = x + Math.sin(phase + t * Math.PI * 1.25) * sway;
+      this.gem(clamp(px, LEFT + 16, RIGHT - 16), y + i * step);
     }
   }
 
@@ -2405,9 +2494,64 @@ class Builder {
   }
 }
 
+// Magnet is weighted double in the general roll: spotting one is the best
+// incentive to dive through a gem chain rather than drift past it.
 function pickPower(b) {
-  const kinds = ['shield', 'magnet', 'slow', 'glide'];
+  const kinds = ['magnet', 'magnet', 'shield', 'slow', 'glide'];
   return b.rng.pick(kinds);
+}
+
+// A pickup tucked under a ledge is a taunt: falling lands you on the shelf above
+// it and there is no way down onto it. Anything inside a slab or within a slab's
+// shadow is rejected.
+function clearSpot(b, x, y) {
+  for (const p of b.platforms) {
+    if (x < p.x - 20 || x > p.x + p.w + 20) continue;
+    const dy = y - p.y;
+    // Close above the shelf edge already blocks the drop; under the slab itself
+    // you would land on the ledge well before reaching the pickup.
+    const underSlab = x > p.x + 18 && x < p.x + p.w - 18;
+    if (dy > -6 && dy < (underSlab ? 150 : 96)) return false;
+  }
+  return !b.pickups.some((q) => q.type === 'power' && Math.abs(q.x - x) < 44 && Math.abs(q.y - y) < 44);
+}
+
+// Powers go on a ledge top (easy to see and grab) or in open air with a clear
+// drop above them. If a chunk offers no such spot, the drop is skipped rather
+// than left somewhere unreachable.
+function placePower(b, kind) {
+  const ledges = b.platforms.filter(
+    (p) => !p.range && (p.type === 'solid' || p.type === 'bounce' || p.type === 'crumble') && p.w >= 110
+  );
+  if (ledges.length && b.rng.chance(0.55)) {
+    for (let i = 0; i < 6; i++) {
+      const p = b.rng.pick(ledges);
+      const x = p.x + p.w * b.rng.range(0.25, 0.75);
+      const y = p.y - 30;
+      if (clearSpot(b, x, y)) {
+        b.power(x, y, kind);
+        return true;
+      }
+    }
+  }
+  const gems = b.pickups.filter((p) => p.type === 'gem');
+  for (let i = 0; i < 8; i++) {
+    const anchor = gems.length ? b.rng.pick(gems) : null;
+    const x = anchor ? anchor.x : b.rng.range(LEFT + 80, RIGHT - 80);
+    const y = anchor ? anchor.y - 44 : b.cy + b.rng.range(160, CHUNK_H - 200);
+    if (clearSpot(b, x, y)) {
+      b.power(clamp(x, LEFT + 26, RIGHT - 26), y, kind);
+      return true;
+    }
+  }
+  return false;
+}
+
+// Magnets get their own drop on top of the general roll: roughly one chunk in
+// four carries one, on a ledge or hanging in a gem chain.
+function magnetDrop(b) {
+  if (!b.rng.chance(0.26)) return;
+  placePower(b, 'magnet');
 }
 
 function pZigzag(b) {
@@ -2422,12 +2566,13 @@ function pZigzag(b) {
     const moving = b.tier > 3 && b.rng.chance(0.18);
     b.plat(x, y, w, type, moving ? { range: b.rng.range(18, 46), speed: b.rng.range(0.7, 1.4) } : {});
     if (b.tier > 0 && b.rng.chance(0.3)) b.spike(x + w / 2 - 13, y, 26);
-    const laneX = side > 0 ? Math.max(x + w + 60, VIEW.w / 2) : Math.min(x - 60, VIEW.w / 2);
-    b.gem(clamp(laneX, LEFT, RIGHT), y + 52);
-    b.gem(clamp(laneX, LEFT, RIGHT), y + 96);
+    // The chain lives out on the far side of the next ledge, then bends back
+    // toward the middle: a lane to steer through, not a centre pipe.
+    const laneX = side > 0 ? Math.min(RIGHT - 100, x + w + 150) : Math.max(LEFT + 100, x - 150);
+    b.gemSway(laneX, y + 48, 2, 46, side > 0 ? -70 : 70, i * 0.6);
     side *= -1;
   }
-  b.gemLine(VIEW.w / 2, b.cy + 40, VIEW.w / 2, b.cy + 80, 2);
+  b.gemSway(VIEW.w * 0.36, b.cy + 30, 2, 44, 60, -0.4);
 }
 
 function pShaft(b) {
@@ -2439,12 +2584,14 @@ function pShaft(b) {
     const left = i % 2 === 0;
     const x = left ? b.rng.range(LEFT, LEFT + 50) : b.rng.range(RIGHT - w - 50, RIGHT - w);
     b.plat(x, y, w, 'solid');
-    b.gem(VIEW.w / 2 + b.rng.range(-40, 40), y + step * 0.5);
+    // Gems alternate lanes down the shaft, well clear of the centre saw.
+    const lane = i % 2 === 0 ? VIEW.w * 0.68 : VIEW.w * 0.32;
+    b.gemSway(lane, y + step * 0.42, 1, 46, 40, i * 0.9);
     if (b.tier > 0 && i % 2 === 1) {
       b.saw(VIEW.w / 2, y + step * 0.5, 19, { amp: b.rng.range(70, 130), speed: b.rng.range(0.8, 1.5) });
     }
   }
-  b.gemLine(VIEW.w / 2, b.cy + 30, VIEW.w / 2, b.cy + 140, 3);
+  b.gemSway(VIEW.w * 0.64, b.cy + 24, 2, 44, 62, 0.2);
   if (b.tier > 0) b.spike(b.rng.chance(0.5) ? LEFT + 30 : RIGHT - 90, b.cy + CHUNK_H - 110, 60);
 }
 
@@ -2461,7 +2608,7 @@ function pCrumble(b) {
     side *= -1;
   }
   b.heart(VIEW.w / 2, b.cy + CHUNK_H - 130);
-  b.gemLine(VIEW.w / 2, b.cy + 40, LEFT + 90, b.cy + 120, 3);
+  b.gemSway(VIEW.w * 0.36, b.cy + 36, 3, 38, 72, -0.5);
 }
 
 function pSawAlley(b) {
@@ -2472,34 +2619,38 @@ function pSawAlley(b) {
     b.plat(LEFT - 10, y, leftW, 'solid');
     b.plat(RIGHT - leftW + 10, y, leftW, 'solid');
     b.saw(VIEW.w / 2, y - 40, 22, { axis: 'x', amp: b.rng.range(90, 150), speed: b.rng.range(0.9, 1.6) });
-    b.gem(VIEW.w / 2, y + 34);
-    b.gem(VIEW.w / 2 - 40, y + 34);
-    b.gem(VIEW.w / 2 + 40, y + 34);
+    // The open lane between the two ledges is wide, so the chain hangs under
+    // one ledge and bends back inward instead of stacking on the centreline.
+    const lane = i % 2 === 0 ? VIEW.w * 0.3 : VIEW.w * 0.7;
+    b.gemSway(lane, y + 20, 2, 44, 70, i * 1.1);
     if (b.tier > 2) b.spike(LEFT + leftW - 60, y, 34);
   }
-  b.gemLine(VIEW.w / 2, b.cy + 40, VIEW.w / 2, b.cy + 120, 2);
+  b.gemSway(VIEW.w * 0.6, b.cy + 34, 3, 34, 70, 0.8);
 }
 
-function pGauntlet(b) {
+// Alternating side ledges with a wall-mounted beam between them. Later tiers
+// shorten the beam cycle and set one shelf sweeping, tightening the same lane.
+function pBeamGates(b) {
   const rows = 4;
-  const step = (CHUNK_H - 150) / rows;
+  const step = (CHUNK_H - 160) / rows;
   for (let i = 0; i < rows; i++) {
     const y = b.cy + 100 + i * step;
-    const w = b.rng.range(150, 210);
+    const w = b.rng.range(160, 210);
     const left = i % 2 === 0;
-    b.plat(left ? LEFT : RIGHT - w, y, w, 'solid');
-    if (i < rows - 1) {
-      const gateY = y + step * 0.55;
-      const gate = b.beam(gateY, {
-        side: left ? 'left' : 'right',
-        w: b.rng.range(170, 230),
-        period: 3.6 - Math.min(1.1, b.tier * 0.1),
-      });
-      b.gem(gate.openX, gateY);
-      b.gem(VIEW.w / 2, gateY - 26);
-    }
+    b.plat(left ? LEFT : RIGHT - w, y, w, 'solid', b.tier > 5 && i % 2 ? { range: 28, speed: 0.8 } : {});
+    if (i === rows - 1) break;
+    const gateY = y + step * 0.55;
+    const gate = b.beam(gateY, {
+      side: left ? 'left' : 'right',
+      w: b.rng.range(170, 230),
+      phase: b.rng.range(0, 2),
+      period: 3.6 - Math.min(1.1, b.tier * 0.1),
+    });
+    b.gem(gate.openX, gateY + 16);
+    // second gem pulls toward the middle from the open lane
+    if (b.rng.chance(0.6)) b.gem(gate.openX > VIEW.w / 2 ? gate.openX - 92 : gate.openX + 92, gateY - 12);
   }
-  b.gemLine(VIEW.w / 2, b.cy + 30, VIEW.w / 2, b.cy + 90, 2);
+  b.gemSway(VIEW.w * 0.4, b.cy + 26, 3, 32, 64, -0.3);
 }
 
 function pBounce(b) {
@@ -2537,8 +2688,11 @@ function pGemfall(b) {
   b.plat(VIEW.w / 2 - 110, b.cy + CHUNK_H - 150, 220, 'solid');
   b.plat(LEFT, b.cy + 120, 150, 'solid');
   b.plat(RIGHT - 150, b.cy + 300, 150, 'solid');
-  for (let i = 0; i < 4; i++) {
-    b.gemArc(VIEW.w / 2 + rng.range(-140, 140), b.cy + 150 + i * 120, 5, 200, 60);
+  // Arcs alternate between the left and right thirds so the bonus is never a
+  // straight drop down the middle.
+  for (let i = 0; i < 3; i++) {
+    const lane = i % 2 === 0 ? VIEW.w * 0.33 : VIEW.w * 0.67;
+    b.gemArc(lane + rng.range(-60, 60), b.cy + 170 + i * 140, 4, 220, 60);
   }
   if (b.tier > 1) b.saw(VIEW.w / 2, b.cy + 400, 24, { axis: 'x', amp: 200, speed: 0.55 });
   if (b.tier > 3) b.gloom(VIEW.w / 2, b.cy + 240);
@@ -2560,7 +2714,7 @@ function pSwitchback(b) {
     if (b.tier > 2 && b.rng.chance(0.35)) b.spike(x + w * 0.5 - 12, y, 24);
     side *= -1;
   }
-  b.gemArc(VIEW.w / 2, b.cy + CHUNK_H - 180, 4, 220, 40);
+  b.gemArc(VIEW.w / 2 + b.rng.sign() * 130, b.cy + CHUNK_H - 180, 3, 220, 40);
 }
 
 function pFunnel(b) {
@@ -2592,50 +2746,79 @@ function pCascade(b) {
     b.plat(px, y, w, 'solid');
     b.gem(px + w / 2, y - 44);
   }
-  b.gemArc(VIEW.w / 2, b.cy + CHUNK_H - 230, 4, 240, 50);
+  b.gemArc(VIEW.w / 2 + b.rng.sign() * 140, b.cy + CHUNK_H - 230, 2, 240, 50);
   if (b.tier > 4) b.saw(VIEW.w / 2, b.cy + CHUNK_H - 320, 20, { amp: 120, speed: 0.9 });
 }
 
-function pLaserGate(b) {
-  const rows = 4;
-  const step = (CHUNK_H - 170) / rows;
-  for (let i = 0; i < rows; i++) {
-    const y = b.cy + 105 + i * step;
-    const w = b.rng.range(160, 210);
-    const left = i % 2 === 0;
-    b.plat(left ? LEFT : RIGHT - w, y, w, 'solid', b.tier > 5 && i % 2 ? { range: 28, speed: 0.8 } : {});
-    const gateY = y + step * 0.5;
-    const fromLeft = i % 2 === 1;
-    const gate = b.beam(gateY, {
-      side: fromLeft ? 'left' : 'right',
-      w: b.rng.range(160, 210),
-      phase: b.rng.range(0, 2),
-      period: 3.2,
-    });
-    b.gem(gate.openX, gateY + 20);
-    b.gem(VIEW.w / 2, gateY - 34);
-  }
-  b.gemLine(VIEW.w / 2, b.cy + 30, VIEW.w / 2, b.cy + 80, 2);
-}
-
 // Ledges pinned to the screen edges, so the sides are not an empty lane to
-// float down. Higher tiers stud some of them with spikes toward the middle.
+// float down. Each shelf carries its own short gem chain, which is what pulls
+// the player left and right instead of down the middle.
 function sideShelves(b) {
-  if (!b.rng.chance(0.75)) return;
-  const rows = 3 + (b.tier > 4 ? 1 : 0);
+  if (!b.rng.chance(0.9)) return;
+  const rows = 2 + b.rng.int(1, 3) + (b.tier > 4 ? 1 : 0);
   const step = CHUNK_H / (rows + 1);
   let side = b.rng.sign();
   for (let i = 0; i < rows; i++) {
-    const y = b.cy + step * (i + 1) + b.rng.range(-22, 22);
-    const w = b.rng.range(128, 178);
+    const y = b.cy + step * (i + 1) + b.rng.range(-26, 26);
+    const w = b.rng.range(120, 190);
     const x = side > 0 ? LEFT : RIGHT - w;
     const crowded = b.platforms.some((p) => Math.abs(p.y - y) < 30 && p.x < x + w && p.x + p.w > x);
     if (!crowded) {
       b.plat(x, y, w, 'solid');
-      if (b.tier > 2 && b.rng.chance(0.35)) b.spike(side > 0 ? x + w - 46 : x + 16, y, 30);
+      if (b.rng.chance(0.3)) b.gemSway(side > 0 ? x + w - 36 : x + 36, y - 104, 2, 44, side > 0 ? 58 : -58, 0.3);
+      if (b.tier > 2 && b.rng.chance(0.3)) b.spike(side > 0 ? x + w - 46 : x + 16, y, 30);
     }
     side *= -1;
   }
+}
+
+// A ledge right at the foot of the chunk, on whichever side the layout left
+// open, with a chain curving back toward the middle.
+function bottomShelf(b) {
+  if (!b.rng.chance(0.3)) return;
+  const left = b.rng.chance(0.5);
+  const w = b.rng.range(140, 210);
+  const x = left ? LEFT + 6 : RIGHT - w - 6;
+  const y = b.cy + CHUNK_H - b.rng.range(46, 78);
+  const crowded = b.platforms.some((p) => Math.abs(p.y - y) < 26 && p.x < x + w && p.x + p.w > x);
+  if (crowded) return;
+  b.plat(x, y, w, 'solid');
+  b.gemSway(left ? x + w * 0.62 : x + w * 0.38, y - 124, 2, 40, 52, left ? 0.2 : -0.2);
+}
+
+// Ledges that sweep sideways across the screen, so some descents are a timing
+// problem and ask for horizontal play rather than a straight drop.
+function driftLedges(b) {
+  const want = 1 + (b.tier > 5 ? 1 : 0);
+  let placed = 0;
+  for (let attempt = 0; attempt < 8 && placed < want; attempt++) {
+    const y = b.cy + b.rng.range(110, CHUNK_H - 130);
+    if (b.platforms.some((p) => Math.abs(p.y - y) < 52)) continue;
+    const w = b.rng.range(130, 185);
+    const amp = b.rng.range(110, 200);
+    const minX = LEFT + 10;
+    const maxX = RIGHT - w - 10;
+    const origin = clamp(VIEW.w / 2 - w / 2 + b.rng.range(-120, 120), minX + amp, maxX - amp);
+    b.plat(origin, y, w, 'solid', { range: amp, speed: b.rng.range(0.45, 0.75) });
+    placed += 1;
+  }
+  if (placed) return;
+  // A packed chunk gets no extra ledge, so one of its own shelves starts
+  // sweeping instead — every chunk should feel the sideways movement.
+  let best = null;
+  let bestRoom = 0;
+  for (const p of b.platforms) {
+    if (p.type !== 'solid' || p.range || p.w < 120) continue;
+    const room = Math.min(p.x - (LEFT - 20), RIGHT + 20 - (p.x + p.w));
+    if (room > bestRoom) {
+      best = p;
+      bestRoom = room;
+    }
+  }
+  if (!best || bestRoom < 50) return;
+  best.originX = best.x;
+  best.range = Math.min(b.rng.range(80, 150), bestRoom);
+  best.speed = b.rng.range(0.5, 0.8);
 }
 
 const PATTERNS = [
@@ -2643,14 +2826,13 @@ const PATTERNS = [
   { fn: pShaft, weight: () => 2.4, min: 0 },
   { fn: pCrumble, weight: (t) => (t > 1 ? 1.6 : 0.5), min: 0 },
   { fn: pSawAlley, weight: (t) => (t > 1 ? 2 : 0.8), min: 1 },
-  { fn: pGauntlet, weight: (t) => (t > 2 ? 2 : 0.4), min: 1 },
+  { fn: pBeamGates, weight: (t) => (t > 4 ? 3.4 : t > 2 ? 2 : 0.4), min: 1 },
   { fn: pBounce, weight: () => 0.9, min: 0 },
   { fn: pIslands, weight: () => 2, min: 0 },
   { fn: pGemfall, weight: (t) => (t > 2 ? 1.6 : 0.7), min: 0 },
   { fn: pSwitchback, weight: () => 1.7, min: 2 },
   { fn: pFunnel, weight: () => 1.5, min: 3 },
   { fn: pCascade, weight: () => 1.4, min: 4 },
-  { fn: pLaserGate, weight: () => 1.4, min: 5 },
 ];
 
 function pathExists(platforms, startY, endY) {
@@ -2734,14 +2916,24 @@ function buildChunk(seed, index, tier) {
   const catchY = b.cy + CHUNK_H - 96;
   const hasCatch = b.platforms.some((p) => p.y > catchY - 40 && p.y < b.cy + CHUNK_H - 20);
   if (!hasCatch) {
-    const w = b.rng.range(170, 240);
-    b.plat(b.rng.range(LEFT + 60, RIGHT - 60 - w), catchY, w, 'solid');
+    // The chunk-bottom catch is deliberately off-centre: the exit is a lane,
+    // not a bullseye in the middle of the screen.
+    const w = b.rng.range(170, 250);
+    const side = b.rng.sign();
+    const span = Math.max(40, VIEW.w * 0.5 - w - LEFT - 20);
+    const x = side > 0
+      ? LEFT + b.rng.range(20, span)
+      : RIGHT - w - b.rng.range(20, span);
+    b.plat(x, catchY, w, 'solid');
   }
 
   ensurePath(b);
   sideShelves(b);
+  bottomShelf(b);
+  driftLedges(b);
 
-  if (b.rng.chance(0.16)) b.power(b.rng.range(LEFT + 60, RIGHT - 60), b.cy + b.rng.range(120, CHUNK_H - 160), pickPower(b));
+  if (b.rng.chance(0.16)) placePower(b, pickPower(b));
+  magnetDrop(b);
   if (b.rng.chance(0.1)) b.heart(b.rng.range(LEFT + 60, RIGHT - 60), b.cy + b.rng.range(140, CHUNK_H - 180));
 
   for (let i = 0; i < 3; i++) {
@@ -3413,7 +3605,7 @@ class World {
     this.localDepth = this.depthM - this.cycle * CYCLE.depth;
     const hazardBoost = 1 + Math.min(0.8, this.cycle * CYCLE.hazardStep);
     this.hazardScale = Math.min(CYCLE.maxHazard, (player.powerups.slow > 0 ? 0.42 : 1) * hazardBoost);
-    this.maxFall = PHYS.maxFall + Math.min(90, this.depthM * 0.08);
+    this.maxFall = PHYS.maxFall + Math.min(60, this.depthM * 0.05);
     // Crossing into a new descent stuns the storm for a moment: it keeps
     // crawling while you drop into the fresh layout, then picks the pace back up.
     if (this.cycleChanged) this.stormGrace = STORM.cycleGrace;
@@ -3453,6 +3645,15 @@ class World {
       if (player.invuln > 0) continue;
       const r = hazardRect(h);
       if (r && aabb(hb.x, hb.y, hb.w, hb.h, r.x, r.y, r.w, r.h)) {
+        // A dash slips through hazards. The edge wall is not a dodge target:
+        // its shove is handled separately and should never pay out.
+        if (player.dashTimer > 0 && h.type !== 'wall') {
+          if (!player.dashDodged) {
+            player.dashDodged = true;
+            handlers.onDodge?.();
+          }
+          continue;
+        }
         handlers.onHurt?.(h);
         break;
       }
@@ -3623,6 +3824,9 @@ class Player {
     this.airTime = 0;
     this.fallTime = 0;
     this.wingsActive = false;
+    this.floatMode = false;
+    this.plunging = false;
+    this.dashDodged = false;
     this.landImpact = 0;
     this.events = [];
     this.alive = true;
@@ -3694,6 +3898,7 @@ class Player {
       if (this.dashCd <= 0 && this.dashTimer <= 0) {
         this.dashTimer = PHYS.dashTime;
         this.dashCd = PHYS.dashCooldown;
+        this.dashDodged = false;
         this.dashDir = axis !== 0 ? axis : this.facing;
         this.facing = this.dashDir;
         this.onGround = false;
@@ -3715,19 +3920,24 @@ class Player {
         const fr = this.onGround ? PHYS.frictionGround : PHYS.frictionAir;
         this.vx = approach(this.vx, 0, fr * dt);
       }
-      const wings = !this.onGround && input.wantsJump && this.vy > 0;
+      // Float mode inverts the wings: they open on every fall and Down folds
+      // them into a dive. Jump flares them slower and still jumps normally.
+      const floatMode = !!this.floatMode;
+      const diving = floatMode && !this.onGround && input.wantsDown;
+      const wings = !this.onGround && this.vy > 0 && !diving && (floatMode || input.wantsJump);
       this.wingsActive = wings;
       if (wings) {
-        const cap = this.glideActive() ? PHYS.glideFall : PHYS.wingFall;
+        let cap = this.glideActive() ? PHYS.glideFall : PHYS.wingFall;
+        if (floatMode) cap = this.glideActive() || input.wantsJump ? PHYS.glideFall : PHYS.floatFall;
         this.vy = approach(this.vy, cap, PHYS.wingDrag * dt);
         this.fallTime = 0;
       } else {
-        const gMul = this.vy > 0 ? 1.1 : PHYS.riseGravity;
+        const gMul = this.vy > 0 ? (diving ? PHYS.diveGravity : 1.1) : PHYS.riseGravity;
         this.vy += stats.gravity * gMul * dt;
         if (this.vy > 0) this.fallTime += dt;
         else this.fallTime = 0;
-        const boost = Math.min(PHYS.fallBoost, this.fallTime * PHYS.fallBoostRate);
-        const cap = world.maxFall + boost;
+        const boost = diving ? 0 : Math.min(PHYS.fallBoost, this.fallTime * PHYS.fallBoostRate);
+        const cap = diving ? world.maxFall + PHYS.diveBonus : world.maxFall + boost;
         if (this.vy > cap) this.vy = cap;
       }
       if (this.jumpHeldLast && !input.wantsJump && this.vy < -160) this.vy *= PHYS.jumpCut;
@@ -3837,6 +4047,10 @@ class Player {
 
     if (!this.onGround) this.airTime += dt;
 
+    // A committed fall — a dive, or a long unwinged drop — is fast enough to
+    // turn a gem into a plunge.
+    this.plunging = !this.onGround && this.dashTimer <= 0 && this.vy >= PHYS.plungeFall;
+
     this.squashX = damp(this.squashX, 1, 12, dt);
     this.squashY = damp(this.squashY, 1, 12, dt);
 
@@ -3898,6 +4112,20 @@ class Player {
 
     const bob = this.onGround ? Math.sin(this.anim * 8) * 1.6 : Math.sin(this.anim * 3) * 1.2;
     const legSwing = this.onGround ? Math.sin(this.anim * 12) * 7 : 4;
+
+    // Dash afterimages read as a slip, so the immunity is visible.
+    if (this.dashTimer > 0) {
+      ctx.strokeStyle = alpha('#ffffff', 0.5);
+      ctx.lineWidth = 2;
+      const back = -this.facing * 14;
+      for (let i = 0; i < 3; i++) {
+        const yy = -9 + i * 8;
+        ctx.beginPath();
+        ctx.moveTo(back, yy);
+        ctx.lineTo(back - this.facing * (22 + i * 9), yy);
+        ctx.stroke();
+      }
+    }
 
     if (this.wingsActive) {
       const flap = 0.5 + 0.5 * Math.sin(this.anim * 26);
@@ -7351,7 +7579,7 @@ class HUD {
     const g = this.game;
     const size = g.progress.settings.pad;
     const s = padScale(size);
-    const boxes = touchLayout(g.progress.settings.hand, size);
+    const boxes = touchLayout(g.progress.settings.hand, size, !!g.progress.settings.float);
     const touch = g.input.touch;
     const pad = (b, active, radius = 26 * s) => {
       ctx.fillStyle = active ? alpha(pal.accent, 0.26) : 'rgba(255,255,255,0.07)';
@@ -7394,6 +7622,7 @@ class HUD {
       ctx.textBaseline = 'alphabetic';
       ctx.textAlign = 'left';
     };
+    if (boxes.down) labelled(boxes.down, 'DIVE', 12 * s, touch.down);
     labelled(boxes.dash, 'DASH', 13 * s, touch.dash);
     labelled(boxes.jump, 'JUMP', 18 * s, touch.jump);
   }
@@ -7654,11 +7883,16 @@ class Screens {
       size: 10, weight: 600, color: alpha(pal.accent, 0.85),
     });
 
+    const floatMode = !!g.progress.settings.float;
     const rows = [
       ['A / D', 'Move left and right.'],
-      ['SPACE', 'Jump. Hold it in the air to open your wings and slow the fall.'],
-      ['SHIFT', 'Dash forward, even while falling.'],
-      ['S / ↓', 'Tap to drop through a cloud ledge. Do not hold.'],
+      ['SPACE', floatMode
+        ? 'Jump. With Float on, wings open on every fall; hold jump to flare wider.'
+        : 'Jump. Hold it in the air to open your wings and slow the fall.'],
+      ['SHIFT', 'Dash forward, even while falling. A dash slips through hazards untouched.'],
+      ['S / ↓', floatMode
+        ? 'Hold to fold your wings and dive. Tap on a cloud ledge to drop through.'
+        : 'Tap to drop through a cloud ledge. Do not hold.'],
       ['M', 'Mute or unmute the music.'],
       ['ESC', 'Pause the run.'],
     ];
@@ -7680,10 +7914,13 @@ class Screens {
 
     ui.text(ctx, 'GOOD TO KNOW', 92, 322, { size: 10, weight: 800, color: alpha(pal.accent, 0.9) });
     const tips = [
-      'Chain gems without missing to grow your multiplier up to x9.',
+      'Chain gems to grow your multiplier up to x9.',
+      floatMode ? 'Float is on by default — hold Down to dive. Switch it in Settings.' : 'Hold jump to float; let go to fall faster.',
+      floatMode
+        ? 'Dive through a gem to PLUNGE: two chain links.'
+        : 'A long unwinged drop makes a gem a PLUNGE: two chain links.',
       'The storm above never stops. Keep falling!',
-      'Cracked ledges crumble a heartbeat after you land.',
-      'Lasers only cover part of a lane — slip through the open side.',
+      'Cracked ledges crumble; lasers leave one lane open.',
     ];
     let ty = 342;
     for (const tip of tips) {
@@ -8131,42 +8368,64 @@ class Screens {
     const s = g.progress.settings;
     ctx.fillStyle = 'rgba(4,7,14,0.82)';
     ctx.fillRect(0, 0, VIEW.w, VIEW.h);
-    ui.panel(ctx, 250, 80, 460, 506, { radius: 20 });
-    ui.text(ctx, 'SETTINGS', 290, 134, { size: 24, weight: 900 });
+    ui.panel(ctx, 236, 30, 488, 554, { radius: 20 });
+    ui.text(ctx, 'SETTINGS', 280, 84, { size: 24, weight: 900 });
 
-    ui.text(ctx, 'MUSIC', 290, 184, { size: 12, weight: 800, color: COLORS.muted });
-    const music = ui.slider(ctx, 470, 182, 200, s.music, 'music');
+    ui.text(ctx, 'MUSIC', 280, 132, { size: 12, weight: 800, color: COLORS.muted });
+    const music = ui.slider(ctx, 480, 130, 200, s.music, 'music');
     if (music !== null) {
       s.music = music;
       g.audio.setMusic(music);
       g.progress.save();
     }
 
-    ui.text(ctx, 'SOUND EFFECTS', 290, 228, { size: 12, weight: 800, color: COLORS.muted });
-    const sfx = ui.slider(ctx, 470, 226, 200, s.sfx, 'sfx');
+    ui.text(ctx, 'SOUND EFFECTS', 280, 166, { size: 12, weight: 800, color: COLORS.muted });
+    const sfx = ui.slider(ctx, 480, 164, 200, s.sfx, 'sfx');
     if (sfx !== null) {
       s.sfx = sfx;
       g.audio.setSfx(sfx);
       g.progress.save();
     }
 
-    ui.text(ctx, 'SCREEN SHAKE', 290, 272, { size: 12, weight: 800, color: COLORS.muted });
-    const shake = ui.toggle(ctx, 594, 260, !!s.shake, 'shake');
+    ui.text(ctx, 'SCREEN SHAKE', 280, 200, { size: 12, weight: 800, color: COLORS.muted });
+    const shake = ui.toggle(ctx, 636, 188, !!s.shake, 'shake');
     if (shake !== null) {
       s.shake = shake ? 1 : 0;
       g.progress.save();
       g.audio.sfx('ui');
     }
 
-    ui.text(ctx, 'REDUCED MOTION', 290, 316, { size: 12, weight: 800, color: COLORS.muted });
-    const reduce = ui.toggle(ctx, 594, 304, !!s.reduce, 'reduce');
+    ui.text(ctx, 'REDUCED MOTION', 280, 234, { size: 12, weight: 800, color: COLORS.muted });
+    const reduce = ui.toggle(ctx, 636, 222, !!s.reduce, 'reduce');
     if (reduce !== null) {
       s.reduce = reduce ? 1 : 0;
       g.progress.save();
       g.audio.sfx('ui');
     }
-    ui.text(ctx, 'Turns off screen shake and the speed lines at high fall speed.', 290, 334, {
-      size: 10, weight: 500, color: 'rgba(238,244,255,0.45)',
+    ui.text(ctx, 'Turns off screen shake and the speed lines.', 280, 252, {
+      size: 9.5, weight: 500, color: 'rgba(238,244,255,0.45)',
+    });
+
+    // The big one: wings open by default (Float), or only while jump is held.
+    const floatNow = !!s.float;
+    const setFloat = (on) => {
+      if (!!s.float === on) return;
+      s.float = on ? 1 : 0;
+      g.progress.save();
+      g.audio.sfx('ui');
+      g.input.reset();
+    };
+    ui.text(ctx, 'FALL MODE', 280, 284, { size: 12, weight: 800, color: COLORS.muted });
+    if (ui.button(ctx, 456, 270, 116, 30, 'HOLD JUMP', { size: 8.5, id: 'fall-hold', variant: floatNow ? 'secondary' : 'primary' })) {
+      setFloat(false);
+    }
+    if (ui.button(ctx, 580, 270, 108, 30, 'FLOAT', { size: 9.5, id: 'fall-float', variant: floatNow ? 'primary' : 'secondary' })) {
+      setFloat(true);
+    }
+    ui.text(ctx, floatNow
+      ? 'Wings open on every fall. Hold Down or DIVE to drop fast; jump still jumps.'
+      : 'Wings only open while you hold jump; let go to fall faster.', 280, 312, {
+      size: 9.5, weight: 500, color: 'rgba(238,244,255,0.45)',
     });
 
     const setHand = (hand) => {
@@ -8177,16 +8436,16 @@ class Screens {
       g.input.reset();
     };
     const rightHand = s.hand !== 'left';
-    ui.text(ctx, 'TOUCH CONTROLS', 290, 368, { size: 12, weight: 800, color: COLORS.muted });
-    if (ui.button(ctx, 470, 350, 104, 30, 'RIGHT HAND', { size: 9.5, id: 'hand-right', variant: rightHand ? 'primary' : 'secondary' })) {
+    ui.text(ctx, 'TOUCH CONTROLS', 280, 344, { size: 12, weight: 800, color: COLORS.muted });
+    if (ui.button(ctx, 456, 330, 110, 30, 'RIGHT HAND', { size: 9, id: 'hand-right', variant: rightHand ? 'primary' : 'secondary' })) {
       setHand('right');
     }
-    if (ui.button(ctx, 586, 350, 104, 30, 'LEFT HAND', { size: 9.5, id: 'hand-left', variant: rightHand ? 'secondary' : 'primary' })) {
+    if (ui.button(ctx, 578, 330, 110, 30, 'LEFT HAND', { size: 9, id: 'hand-left', variant: rightHand ? 'secondary' : 'primary' })) {
       setHand('left');
     }
     ui.text(ctx, rightHand
       ? 'Steering thumb on the left, jump and dash on the right.'
-      : 'Steering thumb on the right, jump and dash on the left.', 290, 392, {
+      : 'Steering thumb on the right, jump and dash on the left.', 280, 370, {
       size: 9.5, weight: 500, color: 'rgba(238,244,255,0.45)',
     });
 
@@ -8198,37 +8457,39 @@ class Screens {
       g.input.reset();
     };
     const padNow = PAD_SIZES.includes(s.pad) ? s.pad : 'normal';
-    ui.text(ctx, 'PAD SIZE', 290, 414, { size: 12, weight: 800, color: COLORS.muted });
+    ui.text(ctx, 'PAD SIZE', 280, 398, { size: 12, weight: 800, color: COLORS.muted });
     PAD_SIZES.forEach((id, i) => {
-      if (ui.button(ctx, 470 + i * 82, 398, 74, 28, id.toUpperCase(), {
+      if (ui.button(ctx, 456 + i * 80, 384, 72, 28, id.toUpperCase(), {
         size: 8.5, id: `pad-${id}`, variant: padNow === id ? 'primary' : 'secondary',
       })) setPad(id);
     });
-    ui.text(ctx, 'Bigger pads are easier to hit with a thumb.', 290, 438, {
+    ui.text(ctx, 'Bigger pads are easier to hit with a thumb.', 280, 422, {
       size: 9.5, weight: 500, color: 'rgba(238,244,255,0.45)',
     });
 
     const mobileNow = g.mobileView;
-    ui.text(ctx, 'DISPLAY', 290, 462, { size: 12, weight: 800, color: COLORS.muted });
-    if (ui.button(ctx, 290, 472, 180, 32, 'DESKTOP', { size: 11, id: 'display-desktop', variant: mobileNow ? 'secondary' : 'primary' })) {
+    ui.text(ctx, 'DISPLAY', 280, 452, { size: 12, weight: 800, color: COLORS.muted });
+    if (ui.button(ctx, 280, 462, 172, 32, 'DESKTOP', { size: 11, id: 'display-desktop', variant: mobileNow ? 'secondary' : 'primary' })) {
       g.setDisplay('desktop');
     }
-    if (ui.button(ctx, 482, 472, 190, 32, 'MOBILE APP', { size: 11, id: 'display-mobile', variant: mobileNow ? 'primary' : 'secondary' })) {
+    if (ui.button(ctx, 460, 462, 180, 32, 'MOBILE APP', { size: 11, id: 'display-mobile', variant: mobileNow ? 'primary' : 'secondary' })) {
       g.setDisplay('mobile');
     }
     ui.text(ctx, mobileNow
       ? 'Full screen with thumb pads — rotate to landscape for the big view.'
-      : 'Framed window with keyboard controls, like the desktop build.', 290, 508, {
+      : 'Framed window with keyboard controls, like the desktop build.', 280, 506, {
       size: 10, weight: 500, color: 'rgba(238,244,255,0.45)',
     });
 
-    ui.text(ctx, 'Space jump · hold to glide · Down drop · Shift dash · M mute · Esc pause', 290, 524, {
+    ui.text(ctx, floatNow
+      ? 'Space jump · hold to flare · S or Down dive · Shift dash · Esc pause'
+      : 'Space jump · hold to glide · Down drop · Shift dash · Esc pause', 280, 522, {
       size: 9.5, weight: 500, color: 'rgba(238,244,255,0.45)',
     });
 
-    if (ui.button(ctx, 330, 538, 300, 40, 'BACK', { size: 14, id: 'back-settings' })) g.setState('MENU');
+    if (ui.button(ctx, 340, 534, 280, 40, 'BACK', { size: 14, id: 'back-settings' })) g.setState('MENU');
     ctx.fillStyle = alpha(pal.accent, 0.5);
-    rr(ctx, 290, 152, 380, 2, 1);
+    rr(ctx, 280, 106, 380, 2, 1);
     ctx.fill();
   }
 
@@ -8362,7 +8623,12 @@ class Game {
   constructor(canvas) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
-    this.input = new Input(canvas, () => this.progress.settings.hand, () => this.progress.settings.pad);
+    this.input = new Input(
+      canvas,
+      () => this.progress.settings.hand,
+      () => this.progress.settings.pad,
+      () => !!this.progress.settings.float
+    );
     this.profiles = new ProfileStore();
     this.progress = new Progress(this.profiles);
     this.profileEditor = null;
@@ -8412,6 +8678,7 @@ class Game {
       onHeart: () => this.onHeart(),
       onPower: (p) => this.onPower(p),
       onHurt: (h) => this.onHurt(h),
+      onDodge: () => this.onDodge(),
       onEdgeWall: (w) => this.onEdgeWall(w),
       onBreak: (p) => this.onBreak(p),
     };
@@ -8580,6 +8847,7 @@ class Game {
     const trail = this.progress.trail;
     this.player.setLoadout(this.progress.char, trail);
     this.player.reset(VIEW.w / 2, 240);
+    this.player.floatMode = !!this.progress.settings.float;
     this.player.costume = this._costume;
     this.world.reset();
     this.world.clearSpawn(VIEW.w / 2, 240);
@@ -8622,7 +8890,13 @@ class Game {
     this.setState('PLAYING');
     this.audio.sfx('start');
     this.toast(
-      this.mobileView ? 'Hold a side to steer · tap JUMP to float' : 'Hold Space or Up to slow your fall',
+      this.player.floatMode
+        ? this.mobileView
+          ? 'Wings open on every fall · hold DIVE to drop'
+          : 'Wings open on every fall · hold S or Down to dive'
+        : this.mobileView
+          ? 'Hold a side to steer · hold JUMP to float'
+          : 'Hold Space or Up to slow your fall',
       this.palette.accent
     );
     if (this._lucky) this.toast('You feel unstoppable', '#ffd166');
@@ -8645,18 +8919,41 @@ class Game {
   onGem(p) {
     const run = this.run;
     if (!run) return;
+    // A gem taken at plunge speed is worth two links instead of one.
+    const plunge = !!this.player.plunging;
     run.gems += 1;
-    run.combo += 1;
+    run.combo += plunge ? SCORE.plungeChain : 1;
     run.comboTimer = SCORE.comboWindow;
     run.mult = clamp(1 + Math.floor(run.combo / SCORE.comboStep), 1, SCORE.comboMax);
     run.multBest = Math.max(run.multBest, run.mult);
     run.score += SCORE.gem * run.mult;
+    const gained = SCORE.gem * run.mult;
+    // A plunge pays in chain links, so say that instead of repeating the gem's
+    // score, and use the biome accent so it is not mistaken for a normal gem.
+    const color = plunge ? this.palette.accent : this.palette.gem;
     this.audio.sfx('gem', { combo: run.combo });
-    this.fx.burst(p.x, p.y, { count: 8, speed: 170, life: 0.45, size: 2.6, color: this.palette.gem, gravity: 220 });
-    this.fx.text(p.x, p.y - 12, `+${SCORE.gem * run.mult}`, { size: 12, color: this.palette.gem, life: 0.6 });
+    this.fx.burst(p.x, p.y, { count: plunge ? 12 : 8, speed: plunge ? 220 : 170, life: 0.45, size: 2.6, color, gravity: 220 });
+    const label = plunge ? `PLUNGE +${SCORE.plungeChain} CHAIN` : `+${gained}`;
+    this.fx.text(p.x, p.y - 12, label, { size: plunge ? 13 : 12, color, life: 0.6, stroke: plunge ? 'rgba(0,0,0,0.45)' : null });
+    if (plunge) this.fx.ring(p.x, p.y, { color, r0: 8, r1: 40, life: 0.3, width: 2 });
     if (run.mult > 1 && run.combo % SCORE.comboStep === 0) {
       this.fx.ring(p.x, p.y, { color: this.palette.accent2, r1: 48, life: 0.4 });
     }
+  }
+
+  // A dash carries you through a hazard: no damage, a little score, and the
+  // chain window reopens, so a good dash can hold a multiplier together
+  // between gem clusters. It never adds a link of its own.
+  onDodge() {
+    const run = this.run;
+    if (!run || this.state !== 'PLAYING') return;
+    run.score += SCORE.dodge;
+    if (run.combo > 0) run.comboTimer = SCORE.comboWindow;
+    const px = this.player.x + this.player.w / 2;
+    const py = this.player.y + this.player.h / 2;
+    this.audio.sfx('dodge');
+    this.fx.text(px, py - 18, `SLIP +${SCORE.dodge}`, { size: 13, color: '#ffffff', life: 0.7, stroke: 'rgba(0,0,0,0.45)' });
+    this.fx.ring(px, py, { color: this.palette.accent2, r0: 12, r1: 54, life: 0.32, width: 2.4 });
   }
 
   onHeart() {
@@ -8932,8 +9229,10 @@ class Game {
       }
     }
 
+    // A dash that slips a hazard is already paid for by onDodge; a CLOSE bonus
+    // on top would double-pay and stack its text over the SLIP text.
     const near = this.world.nearestHazard(player, 34);
-    if (near && player.invuln <= 0) {
+    if (near && player.dashTimer <= 0 && player.invuln <= 0) {
       run.score += SCORE.nearMiss;
       this.fx.text(player.x + player.w / 2, player.y, `CLOSE +${SCORE.nearMiss}`, { size: 11, color: '#ffffff', life: 0.7 });
     }

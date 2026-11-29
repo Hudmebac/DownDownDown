@@ -8,10 +8,11 @@ const DASH_KEYS = new Set(['Shift', 'k', 'K', 'x', 'X']);
 const PAUSE_KEYS = new Set(['Escape', 'p', 'P']);
 
 export class Input {
-  constructor(canvas, handOf, sizeOf) {
+  constructor(canvas, handOf, sizeOf, floatOf) {
     this.canvas = canvas;
     this._handOf = typeof handOf === 'function' ? handOf : () => 'right';
     this._sizeOf = typeof sizeOf === 'function' ? sizeOf : () => 'normal';
+    this._floatOf = typeof floatOf === 'function' ? floatOf : () => false;
     this.keys = new Set();
     this.tapped = new Set();
     this.typed = [];
@@ -25,9 +26,10 @@ export class Input {
     this.pausePressed = false;
     this.pointer = { x: VIEW.w / 2, y: VIEW.h / 2, down: false, clicked: false };
     this.touchMode = false;
-    this.touch = { left: false, right: false, jump: false, dash: false };
+    this.touch = { left: false, right: false, jump: false, dash: false, down: false };
     this.touchJumpPressed = false;
     this.touchDashPressed = false;
+    this.touchDownPressed = false;
     this.textField = null;
     this.textEnter = false;
     this.textCancel = false;
@@ -160,14 +162,19 @@ export class Input {
     return size === 'small' || size === 'large' ? size : 'normal';
   }
 
+  get floatMode() {
+    return !!this._floatOf();
+  }
+
   layout() {
-    return touchLayout(this.hand, this.padSize);
+    return touchLayout(this.hand, this.padSize, this.floatMode);
   }
 
   _padAt(p) {
     const boxes = this.layout();
-    for (const name of ['jump', 'dash', 'left', 'right']) {
+    for (const name of ['jump', 'dash', 'down', 'left', 'right']) {
       const b = boxes[name];
+      if (!b) continue;
       if (p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h) return name;
     }
     return null;
@@ -187,18 +194,22 @@ export class Input {
     let right = false;
     let jump = false;
     let dash = false;
+    let down = false;
     for (const id of this._pointers.keys()) {
       const pad = this._pad.get(id);
       if (pad === 'jump') jump = true;
       else if (pad === 'dash') dash = true;
+      else if (pad === 'down') down = true;
       else if (pad === 'left') left = true;
       else if (pad === 'right') right = true;
     }
     const jumpPressed = jump && !this.touch.jump;
     const dashPressed = dash && !this.touch.dash;
-    this.touch = { left, right, jump, dash };
+    const downPressed = down && !this.touch.down;
+    this.touch = { left, right, jump, dash, down };
     if (jumpPressed) this.touchJumpPressed = true;
     if (dashPressed) this.touchDashPressed = true;
+    if (downPressed) this.touchDownPressed = true;
   }
 
   get axis() {
@@ -209,15 +220,16 @@ export class Input {
   }
 
   get wantsDown() {
-    return this.down;
+    return this.down || this.touch.down;
   }
 
   get downQueued() {
-    return this.downPressed;
+    return this.downPressed || this.touchDownPressed;
   }
 
   consumeDown() {
     this.downPressed = false;
+    this.touchDownPressed = false;
   }
 
   get wantsJump() {
@@ -283,6 +295,7 @@ export class Input {
     this.pointer.clicked = false;
     this.touchJumpPressed = false;
     this.touchDashPressed = false;
+    this.touchDownPressed = false;
     this.textEnter = false;
     this.textCancel = false;
     this.tapped.clear();
@@ -301,8 +314,9 @@ export class Input {
     this._pointers.clear();
     this._pad.clear();
     this.pointer.down = false;
-    this.touch = { left: false, right: false, jump: false, dash: false };
+    this.touch = { left: false, right: false, jump: false, dash: false, down: false };
     this.touchJumpPressed = false;
     this.touchDashPressed = false;
+    this.touchDownPressed = false;
   }
 }

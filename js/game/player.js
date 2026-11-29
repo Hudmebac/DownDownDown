@@ -43,6 +43,9 @@ export class Player {
     this.airTime = 0;
     this.fallTime = 0;
     this.wingsActive = false;
+    this.floatMode = false;
+    this.plunging = false;
+    this.dashDodged = false;
     this.landImpact = 0;
     this.events = [];
     this.alive = true;
@@ -114,6 +117,7 @@ export class Player {
       if (this.dashCd <= 0 && this.dashTimer <= 0) {
         this.dashTimer = PHYS.dashTime;
         this.dashCd = PHYS.dashCooldown;
+        this.dashDodged = false;
         this.dashDir = axis !== 0 ? axis : this.facing;
         this.facing = this.dashDir;
         this.onGround = false;
@@ -135,19 +139,24 @@ export class Player {
         const fr = this.onGround ? PHYS.frictionGround : PHYS.frictionAir;
         this.vx = approach(this.vx, 0, fr * dt);
       }
-      const wings = !this.onGround && input.wantsJump && this.vy > 0;
+      // Float mode inverts the wings: they open on every fall and Down folds
+      // them into a dive. Jump flares them slower and still jumps normally.
+      const floatMode = !!this.floatMode;
+      const diving = floatMode && !this.onGround && input.wantsDown;
+      const wings = !this.onGround && this.vy > 0 && !diving && (floatMode || input.wantsJump);
       this.wingsActive = wings;
       if (wings) {
-        const cap = this.glideActive() ? PHYS.glideFall : PHYS.wingFall;
+        let cap = this.glideActive() ? PHYS.glideFall : PHYS.wingFall;
+        if (floatMode) cap = this.glideActive() || input.wantsJump ? PHYS.glideFall : PHYS.floatFall;
         this.vy = approach(this.vy, cap, PHYS.wingDrag * dt);
         this.fallTime = 0;
       } else {
-        const gMul = this.vy > 0 ? 1.1 : PHYS.riseGravity;
+        const gMul = this.vy > 0 ? (diving ? PHYS.diveGravity : 1.1) : PHYS.riseGravity;
         this.vy += stats.gravity * gMul * dt;
         if (this.vy > 0) this.fallTime += dt;
         else this.fallTime = 0;
-        const boost = Math.min(PHYS.fallBoost, this.fallTime * PHYS.fallBoostRate);
-        const cap = world.maxFall + boost;
+        const boost = diving ? 0 : Math.min(PHYS.fallBoost, this.fallTime * PHYS.fallBoostRate);
+        const cap = diving ? world.maxFall + PHYS.diveBonus : world.maxFall + boost;
         if (this.vy > cap) this.vy = cap;
       }
       if (this.jumpHeldLast && !input.wantsJump && this.vy < -160) this.vy *= PHYS.jumpCut;
@@ -257,6 +266,10 @@ export class Player {
 
     if (!this.onGround) this.airTime += dt;
 
+    // A committed fall — a dive, or a long unwinged drop — is fast enough to
+    // turn a gem into a plunge.
+    this.plunging = !this.onGround && this.dashTimer <= 0 && this.vy >= PHYS.plungeFall;
+
     this.squashX = damp(this.squashX, 1, 12, dt);
     this.squashY = damp(this.squashY, 1, 12, dt);
 
@@ -318,6 +331,20 @@ export class Player {
 
     const bob = this.onGround ? Math.sin(this.anim * 8) * 1.6 : Math.sin(this.anim * 3) * 1.2;
     const legSwing = this.onGround ? Math.sin(this.anim * 12) * 7 : 4;
+
+    // Dash afterimages read as a slip, so the immunity is visible.
+    if (this.dashTimer > 0) {
+      ctx.strokeStyle = alpha('#ffffff', 0.5);
+      ctx.lineWidth = 2;
+      const back = -this.facing * 14;
+      for (let i = 0; i < 3; i++) {
+        const yy = -9 + i * 8;
+        ctx.beginPath();
+        ctx.moveTo(back, yy);
+        ctx.lineTo(back - this.facing * (22 + i * 9), yy);
+        ctx.stroke();
+      }
+    }
 
     if (this.wingsActive) {
       const flap = 0.5 + 0.5 * Math.sin(this.anim * 26);

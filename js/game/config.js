@@ -6,7 +6,9 @@ export const WALL = 18;
 
 export const PHYS = {
   gravity: 1700,
-  maxFall: 480,
+  // Terminal speed without wings. Deliberately unhurried: the descent should
+  // read as a float first and a plunge second.
+  maxFall: 400,
   speed: 330,
   accelGround: 3000,
   accelAir: 1800,
@@ -21,11 +23,19 @@ export const PHYS = {
   dashSpeed: 660,
   dashTime: 0.15,
   dashCooldown: 0.85,
-  glideFall: 130,
-  wingFall: 230,
+  glideFall: 120,
+  wingFall: 200,
+  // Float mode: wings are open on every fall. Jump flares them wider still,
+  // Down folds them and dives.
+  floatFall: 215,
+  diveBonus: 175,
+  diveGravity: 1.55,
   wingDrag: 2600,
-  fallBoost: 100,
-  fallBoostRate: 32,
+  fallBoost: 80,
+  fallBoostRate: 26,
+  // A plunge must be a committed drop: a dive clears this at once, and an
+  // unwinged fall needs about a second and a half to build up to it.
+  plungeFall: 440,
   w: 30,
   h: 38,
   hitInset: 4,
@@ -36,6 +46,11 @@ export const SCORE = {
   perfect: 40,
   nearMiss: 25,
   powerup: 60,
+  // A dash that slips through a hazard pays out and reopens the chain window,
+  // so dashing is a combo tool as well as a movement burst.
+  dodge: 35,
+  // Gems taken at plunge speed are worth two chain links instead of one.
+  plungeChain: 2,
   comboStep: 5,
   comboMax: 9,
   comboWindow: 2.6,
@@ -118,7 +133,9 @@ export function padScale(size) {
 }
 
 // `hand` is where the steering thumb lives: 'right' puts the pads on the left.
-export function touchLayout(hand = 'right', size = 'normal') {
+// Float mode adds a DIVE pad above the jump thumb, since wings are open by
+// default and the only way to speed a fall on a phone is to hold it.
+export function touchLayout(hand = 'right', size = 'normal', floatMode = false) {
   const b = TOUCH_PADS;
   const s = padScale(size);
   const height = Math.round(b.height * s);
@@ -136,6 +153,10 @@ export function touchLayout(hand = 'right', size = 'normal') {
     dash: { x: dashX, y: y + inset, w: dashW, h: height - inset * 2 },
     jump: { x: jumpX, y, w: jumpW, h: height },
   };
+  if (floatMode) {
+    const diveH = Math.round(height * 0.62);
+    boxes.down = { x: jumpX, y: y - gap - diveH, w: jumpW, h: diveH };
+  }
   if (hand === 'left') {
     // mirror the whole rig so a left-handed player steers with the right thumb
     for (const key of Object.keys(boxes)) {

@@ -163,7 +163,7 @@ export class HUD {
     const g = this.game;
     const size = g.progress.settings.pad;
     const s = padScale(size);
-    const boxes = touchLayout(g.progress.settings.hand, size);
+    const boxes = touchLayout(g.progress.settings.hand, size, !!g.progress.settings.float);
     const touch = g.input.touch;
     const pad = (b, active, radius = 26 * s) => {
       ctx.fillStyle = active ? alpha(pal.accent, 0.26) : 'rgba(255,255,255,0.07)';
@@ -206,6 +206,7 @@ export class HUD {
       ctx.textBaseline = 'alphabetic';
       ctx.textAlign = 'left';
     };
+    if (boxes.down) labelled(boxes.down, 'DIVE', 12 * s, touch.down);
     labelled(boxes.dash, 'DASH', 13 * s, touch.dash);
     labelled(boxes.jump, 'JUMP', 18 * s, touch.jump);
   }

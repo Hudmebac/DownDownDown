@@ -16,7 +16,12 @@ export class Game {
   constructor(canvas) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
-    this.input = new Input(canvas, () => this.progress.settings.hand, () => this.progress.settings.pad);
+    this.input = new Input(
+      canvas,
+      () => this.progress.settings.hand,
+      () => this.progress.settings.pad,
+      () => !!this.progress.settings.float
+    );
     this.profiles = new ProfileStore();
     this.progress = new Progress(this.profiles);
     this.profileEditor = null;
@@ -66,6 +71,7 @@ export class Game {
       onHeart: () => this.onHeart(),
       onPower: (p) => this.onPower(p),
       onHurt: (h) => this.onHurt(h),
+      onDodge: () => this.onDodge(),
       onEdgeWall: (w) => this.onEdgeWall(w),
       onBreak: (p) => this.onBreak(p),
     };
@@ -234,6 +240,7 @@ export class Game {
     const trail = this.progress.trail;
     this.player.setLoadout(this.progress.char, trail);
     this.player.reset(VIEW.w / 2, 240);
+    this.player.floatMode = !!this.progress.settings.float;
     this.player.costume = this._costume;
     this.world.reset();
     this.world.clearSpawn(VIEW.w / 2, 240);
@@ -276,7 +283,13 @@ export class Game {
     this.setState('PLAYING');
     this.audio.sfx('start');
     this.toast(
-      this.mobileView ? 'Hold a side to steer · tap JUMP to float' : 'Hold Space or Up to slow your fall',
+      this.player.floatMode
+        ? this.mobileView
+          ? 'Wings open on every fall · hold DIVE to drop'
+          : 'Wings open on every fall · hold S or Down to dive'
+        : this.mobileView
+          ? 'Hold a side to steer · hold JUMP to float'
+          : 'Hold Space or Up to slow your fall',
       this.palette.accent
     );
     if (this._lucky) this.toast('You feel unstoppable', '#ffd166');
@@ -299,18 +312,41 @@ export class Game {
   onGem(p) {
     const run = this.run;
     if (!run) return;
+    // A gem taken at plunge speed is worth two links instead of one.
+    const plunge = !!this.player.plunging;
     run.gems += 1;
-    run.combo += 1;
+    run.combo += plunge ? SCORE.plungeChain : 1;
     run.comboTimer = SCORE.comboWindow;
     run.mult = clamp(1 + Math.floor(run.combo / SCORE.comboStep), 1, SCORE.comboMax);
     run.multBest = Math.max(run.multBest, run.mult);
     run.score += SCORE.gem * run.mult;
+    const gained = SCORE.gem * run.mult;
+    // A plunge pays in chain links, so say that instead of repeating the gem's
+    // score, and use the biome accent so it is not mistaken for a normal gem.
+    const color = plunge ? this.palette.accent : this.palette.gem;
     this.audio.sfx('gem', { combo: run.combo });
-    this.fx.burst(p.x, p.y, { count: 8, speed: 170, life: 0.45, size: 2.6, color: this.palette.gem, gravity: 220 });
-    this.fx.text(p.x, p.y - 12, `+${SCORE.gem * run.mult}`, { size: 12, color: this.palette.gem, life: 0.6 });
+    this.fx.burst(p.x, p.y, { count: plunge ? 12 : 8, speed: plunge ? 220 : 170, life: 0.45, size: 2.6, color, gravity: 220 });
+    const label = plunge ? `PLUNGE +${SCORE.plungeChain} CHAIN` : `+${gained}`;
+    this.fx.text(p.x, p.y - 12, label, { size: plunge ? 13 : 12, color, life: 0.6, stroke: plunge ? 'rgba(0,0,0,0.45)' : null });
+    if (plunge) this.fx.ring(p.x, p.y, { color, r0: 8, r1: 40, life: 0.3, width: 2 });
     if (run.mult > 1 && run.combo % SCORE.comboStep === 0) {
       this.fx.ring(p.x, p.y, { color: this.palette.accent2, r1: 48, life: 0.4 });
     }
+  }
+
+  // A dash carries you through a hazard: no damage, a little score, and the
+  // chain window reopens, so a good dash can hold a multiplier together
+  // between gem clusters. It never adds a link of its own.
+  onDodge() {
+    const run = this.run;
+    if (!run || this.state !== 'PLAYING') return;
+    run.score += SCORE.dodge;
+    if (run.combo > 0) run.comboTimer = SCORE.comboWindow;
+    const px = this.player.x + this.player.w / 2;
+    const py = this.player.y + this.player.h / 2;
+    this.audio.sfx('dodge');
+    this.fx.text(px, py - 18, `SLIP +${SCORE.dodge}`, { size: 13, color: '#ffffff', life: 0.7, stroke: 'rgba(0,0,0,0.45)' });
+    this.fx.ring(px, py, { color: this.palette.accent2, r0: 12, r1: 54, life: 0.32, width: 2.4 });
   }
 
   onHeart() {
@@ -586,8 +622,10 @@ export class Game {
       }
     }
 
+    // A dash that slips a hazard is already paid for by onDodge; a CLOSE bonus
+    // on top would double-pay and stack its text over the SLIP text.
     const near = this.world.nearestHazard(player, 34);
-    if (near && player.invuln <= 0) {
+    if (near && player.dashTimer <= 0 && player.invuln <= 0) {
       run.score += SCORE.nearMiss;
       this.fx.text(player.x + player.w / 2, player.y, `CLOSE +${SCORE.nearMiss}`, { size: 11, color: '#ffffff', life: 0.7 });
     }

@@ -66,7 +66,8 @@ globalThis.performance = { now: () => 0 };
 globalThis.requestAnimationFrame = noop;
 
 const { Game } = await import('../js/game/game.js');
-const { BIOMES, CYCLE, VIEW } = await import('../js/game/config.js');
+const { BIOMES, CYCLE, PHYS, SCORE, VIEW } = await import('../js/game/config.js');
+const { Player } = await import('../js/game/player.js');
 const { World } = await import('../js/game/world.js');
 const { buildChunk, pathExists } = await import('../js/game/levelgen.js');
 
@@ -136,6 +137,53 @@ const heartsBefore = game.run.hearts;
 game.world.update(1 / 60, game.player, game.handlers);
 assert.ok(game.run.hearts === heartsBefore - 1, 'spike removes a heart');
 note('hazard damage ok');
+
+// A dash slips through a hazard: no heart lost, score paid, chain window reopened.
+game.player.invuln = 0;
+game.player.x = spike.x + spike.w / 2 - game.player.w / 2;
+game.player.y = spike.y - 4;
+game.player.dashTimer = PHYS.dashTime;
+game.player.dashDodged = false;
+game.run.combo = 4;
+game.run.comboTimer = 0.1;
+const heartsSlipped = game.run.hearts;
+const scoreSlipped = game.run.score;
+game.world.update(1 / 60, game.player, game.handlers);
+assert.equal(game.run.hearts, heartsSlipped, 'a dash slips through a hazard without damage');
+assert.ok(game.run.score > scoreSlipped, 'a slip pays score');
+assert.equal(game.run.comboTimer, SCORE.comboWindow, 'a slip reopens the chain window');
+note('dash slip ok (no damage, score paid, chain window reopened)');
+
+// A gem taken at plunge speed is worth two chain links.
+const plungeGem = game.world.pickups.find((p) => p.type === 'gem');
+assert.ok(plungeGem, 'a gem is left for the plunge check');
+game.world.hazards = game.world.hazards.filter((h) => h !== spike);
+game.player.dashTimer = 0;
+game.player.plunging = true;
+game.player.x = plungeGem.x - game.player.w / 2;
+game.player.y = plungeGem.y - game.player.h / 2;
+game.run.combo = 0;
+game.world.update(1 / 60, game.player, game.handlers);
+assert.equal(game.run.combo, SCORE.plungeChain, 'a plunge adds two chain links');
+game.player.plunging = false;
+note('plunge gem adds two chain links');
+
+// The plunge gate: an ordinary fall never qualifies, a committed drop does.
+const idleInput = {
+  axis: 0, jumpQueued: false, dashQueued: false, wantsDown: false, wantsJump: false, downQueued: false,
+};
+const flatWorld = { maxFall: PHYS.maxFall, platformsNear: () => [] };
+game.player.floatMode = false;
+game.player.dashTimer = 0;
+game.player.onGround = false;
+game.player.fallTime = 3.2;
+game.player.vy = PHYS.plungeFall - 60;
+game.player.update(1 / 60, idleInput, flatWorld);
+assert.equal(game.player.plunging, false, 'an ordinary fall is not a plunge');
+game.player.vy = PHYS.plungeFall + 120;
+game.player.update(1 / 60, idleInput, flatWorld);
+assert.equal(game.player.plunging, true, 'a committed fast fall is a plunge');
+note('plunge gate ignores ordinary falls');
 
 game.player.invuln = 0;
 const heartsBeforeStorm = game.run.hearts;
@@ -221,12 +269,38 @@ assert.ok(game.deleteProfile(), 'profile delete works');
 assert.equal(game.profiles.list.length, 1, 'profile deleted');
 note('profile create/switch/rename/delete ok');
 
+// Float mode: wings open on every fall, Down folds them into a dive. Both caps
+// are checked on a bare player so ledges cannot mask the terminal speeds.
+assert.equal(game.progress.settings.float, 1, 'float is the default fall mode');
+const skyWorld = { maxFall: PHYS.maxFall, platformsNear: () => [] };
+const glideInput = { axis: 0, wantsJump: false, wantsDown: false, jumpQueued: false, dashQueued: false, downQueued: false };
+const probe = new Player();
+probe.reset(VIEW.w / 2, 0);
+probe.floatMode = true;
+for (let i = 0; i < 180; i++) probe.update(1 / 60, glideInput, skyWorld);
+assert.ok(Math.abs(probe.vy - PHYS.floatFall) < 20, `float settles at the float cap, got ${probe.vy.toFixed(0)}`);
+assert.ok(probe.vy < PHYS.maxFall, 'floating is slower than an unwinged fall');
+probe.vy = 0;
+glideInput.wantsDown = true;
+for (let i = 0; i < 120; i++) probe.update(1 / 60, glideInput, skyWorld);
+assert.ok(probe.vy > PHYS.floatFall * 2, `holding down dives, got ${probe.vy.toFixed(0)}`);
+note(`float ${PHYS.floatFall}px/s, dive ${probe.vy.toFixed(0)}px/s`);
+probe.floatMode = false;
+probe.vy = 0;
+glideInput.wantsDown = false;
+for (let i = 0; i < 120; i++) probe.update(1 / 60, glideInput, skyWorld);
+assert.ok(probe.vy > PHYS.floatFall, 'hold-to-glide mode still falls free without jump');
+
 game.startRun();
 game.progress.data.char = 'bolt';
 for (let i = 0; i < 3600; i++) {
-  game.input.right = i % 240 < 120;
+  // Steer with a bias so the bot actually walks off ledges instead of pacing
+  // back and forth on one platform; an even left/right split can strand it.
+  game.input.right = i % 200 < 140;
   game.input.left = !game.input.right;
-  if (i % 45 === 0) game.input.jumpPressed = true;
+  // an ordinary float-mode player folds their wings now and then to keep up
+  game.input.down = i % 100 < 55;
+  if (i % 40 === 0) game.input.jumpPressed = true;
   if (i % 130 === 0) game.input.dashPressed = true;
   game.update(1 / 60);
   if (i % 25 === 0) game.render();

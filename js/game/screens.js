@@ -257,11 +257,16 @@ export class Screens {
       size: 10, weight: 600, color: alpha(pal.accent, 0.85),
     });
 
+    const floatMode = !!g.progress.settings.float;
     const rows = [
       ['A / D', 'Move left and right.'],
-      ['SPACE', 'Jump. Hold it in the air to open your wings and slow the fall.'],
-      ['SHIFT', 'Dash forward, even while falling.'],
-      ['S / ↓', 'Tap to drop through a cloud ledge. Do not hold.'],
+      ['SPACE', floatMode
+        ? 'Jump. With Float on, wings open on every fall; hold jump to flare wider.'
+        : 'Jump. Hold it in the air to open your wings and slow the fall.'],
+      ['SHIFT', 'Dash forward, even while falling. A dash slips through hazards untouched.'],
+      ['S / ↓', floatMode
+        ? 'Hold to fold your wings and dive. Tap on a cloud ledge to drop through.'
+        : 'Tap to drop through a cloud ledge. Do not hold.'],
       ['M', 'Mute or unmute the music.'],
       ['ESC', 'Pause the run.'],
     ];
@@ -283,10 +288,13 @@ export class Screens {
 
     ui.text(ctx, 'GOOD TO KNOW', 92, 322, { size: 10, weight: 800, color: alpha(pal.accent, 0.9) });
     const tips = [
-      'Chain gems without missing to grow your multiplier up to x9.',
+      'Chain gems to grow your multiplier up to x9.',
+      floatMode ? 'Float is on by default — hold Down to dive. Switch it in Settings.' : 'Hold jump to float; let go to fall faster.',
+      floatMode
+        ? 'Dive through a gem to PLUNGE: two chain links.'
+        : 'A long unwinged drop makes a gem a PLUNGE: two chain links.',
       'The storm above never stops. Keep falling!',
-      'Cracked ledges crumble a heartbeat after you land.',
-      'Lasers only cover part of a lane — slip through the open side.',
+      'Cracked ledges crumble; lasers leave one lane open.',
     ];
     let ty = 342;
     for (const tip of tips) {
@@ -734,42 +742,64 @@ export class Screens {
     const s = g.progress.settings;
     ctx.fillStyle = 'rgba(4,7,14,0.82)';
     ctx.fillRect(0, 0, VIEW.w, VIEW.h);
-    ui.panel(ctx, 250, 80, 460, 506, { radius: 20 });
-    ui.text(ctx, 'SETTINGS', 290, 134, { size: 24, weight: 900 });
+    ui.panel(ctx, 236, 30, 488, 554, { radius: 20 });
+    ui.text(ctx, 'SETTINGS', 280, 84, { size: 24, weight: 900 });
 
-    ui.text(ctx, 'MUSIC', 290, 184, { size: 12, weight: 800, color: COLORS.muted });
-    const music = ui.slider(ctx, 470, 182, 200, s.music, 'music');
+    ui.text(ctx, 'MUSIC', 280, 132, { size: 12, weight: 800, color: COLORS.muted });
+    const music = ui.slider(ctx, 480, 130, 200, s.music, 'music');
     if (music !== null) {
       s.music = music;
       g.audio.setMusic(music);
       g.progress.save();
     }
 
-    ui.text(ctx, 'SOUND EFFECTS', 290, 228, { size: 12, weight: 800, color: COLORS.muted });
-    const sfx = ui.slider(ctx, 470, 226, 200, s.sfx, 'sfx');
+    ui.text(ctx, 'SOUND EFFECTS', 280, 166, { size: 12, weight: 800, color: COLORS.muted });
+    const sfx = ui.slider(ctx, 480, 164, 200, s.sfx, 'sfx');
     if (sfx !== null) {
       s.sfx = sfx;
       g.audio.setSfx(sfx);
       g.progress.save();
     }
 
-    ui.text(ctx, 'SCREEN SHAKE', 290, 272, { size: 12, weight: 800, color: COLORS.muted });
-    const shake = ui.toggle(ctx, 594, 260, !!s.shake, 'shake');
+    ui.text(ctx, 'SCREEN SHAKE', 280, 200, { size: 12, weight: 800, color: COLORS.muted });
+    const shake = ui.toggle(ctx, 636, 188, !!s.shake, 'shake');
     if (shake !== null) {
       s.shake = shake ? 1 : 0;
       g.progress.save();
       g.audio.sfx('ui');
     }
 
-    ui.text(ctx, 'REDUCED MOTION', 290, 316, { size: 12, weight: 800, color: COLORS.muted });
-    const reduce = ui.toggle(ctx, 594, 304, !!s.reduce, 'reduce');
+    ui.text(ctx, 'REDUCED MOTION', 280, 234, { size: 12, weight: 800, color: COLORS.muted });
+    const reduce = ui.toggle(ctx, 636, 222, !!s.reduce, 'reduce');
     if (reduce !== null) {
       s.reduce = reduce ? 1 : 0;
       g.progress.save();
       g.audio.sfx('ui');
     }
-    ui.text(ctx, 'Turns off screen shake and the speed lines at high fall speed.', 290, 334, {
-      size: 10, weight: 500, color: 'rgba(238,244,255,0.45)',
+    ui.text(ctx, 'Turns off screen shake and the speed lines.', 280, 252, {
+      size: 9.5, weight: 500, color: 'rgba(238,244,255,0.45)',
+    });
+
+    // The big one: wings open by default (Float), or only while jump is held.
+    const floatNow = !!s.float;
+    const setFloat = (on) => {
+      if (!!s.float === on) return;
+      s.float = on ? 1 : 0;
+      g.progress.save();
+      g.audio.sfx('ui');
+      g.input.reset();
+    };
+    ui.text(ctx, 'FALL MODE', 280, 284, { size: 12, weight: 800, color: COLORS.muted });
+    if (ui.button(ctx, 456, 270, 116, 30, 'HOLD JUMP', { size: 8.5, id: 'fall-hold', variant: floatNow ? 'secondary' : 'primary' })) {
+      setFloat(false);
+    }
+    if (ui.button(ctx, 580, 270, 108, 30, 'FLOAT', { size: 9.5, id: 'fall-float', variant: floatNow ? 'primary' : 'secondary' })) {
+      setFloat(true);
+    }
+    ui.text(ctx, floatNow
+      ? 'Wings open on every fall. Hold Down or DIVE to drop fast; jump still jumps.'
+      : 'Wings only open while you hold jump; let go to fall faster.', 280, 312, {
+      size: 9.5, weight: 500, color: 'rgba(238,244,255,0.45)',
     });
 
     const setHand = (hand) => {
@@ -780,16 +810,16 @@ export class Screens {
       g.input.reset();
     };
     const rightHand = s.hand !== 'left';
-    ui.text(ctx, 'TOUCH CONTROLS', 290, 368, { size: 12, weight: 800, color: COLORS.muted });
-    if (ui.button(ctx, 470, 350, 104, 30, 'RIGHT HAND', { size: 9.5, id: 'hand-right', variant: rightHand ? 'primary' : 'secondary' })) {
+    ui.text(ctx, 'TOUCH CONTROLS', 280, 344, { size: 12, weight: 800, color: COLORS.muted });
+    if (ui.button(ctx, 456, 330, 110, 30, 'RIGHT HAND', { size: 9, id: 'hand-right', variant: rightHand ? 'primary' : 'secondary' })) {
       setHand('right');
     }
-    if (ui.button(ctx, 586, 350, 104, 30, 'LEFT HAND', { size: 9.5, id: 'hand-left', variant: rightHand ? 'secondary' : 'primary' })) {
+    if (ui.button(ctx, 578, 330, 110, 30, 'LEFT HAND', { size: 9, id: 'hand-left', variant: rightHand ? 'secondary' : 'primary' })) {
       setHand('left');
     }
     ui.text(ctx, rightHand
       ? 'Steering thumb on the left, jump and dash on the right.'
-      : 'Steering thumb on the right, jump and dash on the left.', 290, 392, {
+      : 'Steering thumb on the right, jump and dash on the left.', 280, 370, {
       size: 9.5, weight: 500, color: 'rgba(238,244,255,0.45)',
     });
 
@@ -801,37 +831,39 @@ export class Screens {
       g.input.reset();
     };
     const padNow = PAD_SIZES.includes(s.pad) ? s.pad : 'normal';
-    ui.text(ctx, 'PAD SIZE', 290, 414, { size: 12, weight: 800, color: COLORS.muted });
+    ui.text(ctx, 'PAD SIZE', 280, 398, { size: 12, weight: 800, color: COLORS.muted });
     PAD_SIZES.forEach((id, i) => {
-      if (ui.button(ctx, 470 + i * 82, 398, 74, 28, id.toUpperCase(), {
+      if (ui.button(ctx, 456 + i * 80, 384, 72, 28, id.toUpperCase(), {
         size: 8.5, id: `pad-${id}`, variant: padNow === id ? 'primary' : 'secondary',
       })) setPad(id);
     });
-    ui.text(ctx, 'Bigger pads are easier to hit with a thumb.', 290, 438, {
+    ui.text(ctx, 'Bigger pads are easier to hit with a thumb.', 280, 422, {
       size: 9.5, weight: 500, color: 'rgba(238,244,255,0.45)',
     });
 
     const mobileNow = g.mobileView;
-    ui.text(ctx, 'DISPLAY', 290, 462, { size: 12, weight: 800, color: COLORS.muted });
-    if (ui.button(ctx, 290, 472, 180, 32, 'DESKTOP', { size: 11, id: 'display-desktop', variant: mobileNow ? 'secondary' : 'primary' })) {
+    ui.text(ctx, 'DISPLAY', 280, 452, { size: 12, weight: 800, color: COLORS.muted });
+    if (ui.button(ctx, 280, 462, 172, 32, 'DESKTOP', { size: 11, id: 'display-desktop', variant: mobileNow ? 'secondary' : 'primary' })) {
       g.setDisplay('desktop');
     }
-    if (ui.button(ctx, 482, 472, 190, 32, 'MOBILE APP', { size: 11, id: 'display-mobile', variant: mobileNow ? 'primary' : 'secondary' })) {
+    if (ui.button(ctx, 460, 462, 180, 32, 'MOBILE APP', { size: 11, id: 'display-mobile', variant: mobileNow ? 'primary' : 'secondary' })) {
       g.setDisplay('mobile');
     }
     ui.text(ctx, mobileNow
       ? 'Full screen with thumb pads — rotate to landscape for the big view.'
-      : 'Framed window with keyboard controls, like the desktop build.', 290, 508, {
+      : 'Framed window with keyboard controls, like the desktop build.', 280, 506, {
       size: 10, weight: 500, color: 'rgba(238,244,255,0.45)',
     });
 
-    ui.text(ctx, 'Space jump · hold to glide · Down drop · Shift dash · M mute · Esc pause', 290, 524, {
+    ui.text(ctx, floatNow
+      ? 'Space jump · hold to flare · S or Down dive · Shift dash · Esc pause'
+      : 'Space jump · hold to glide · Down drop · Shift dash · Esc pause', 280, 522, {
       size: 9.5, weight: 500, color: 'rgba(238,244,255,0.45)',
     });
 
-    if (ui.button(ctx, 330, 538, 300, 40, 'BACK', { size: 14, id: 'back-settings' })) g.setState('MENU');
+    if (ui.button(ctx, 340, 534, 280, 40, 'BACK', { size: 14, id: 'back-settings' })) g.setState('MENU');
     ctx.fillStyle = alpha(pal.accent, 0.5);
-    rr(ctx, 290, 152, 380, 2, 1);
+    rr(ctx, 280, 106, 380, 2, 1);
     ctx.fill();
   }
 

@@ -31,6 +31,7 @@ function mergeData(raw) {
   const rawSettings = (raw && raw.settings) || {};
   const settingsVersion = rawSettings.audioVersion || 1;
   data.settings = { ...base.settings, ...rawSettings, audioVersion: 2 };
+  if (rawSettings.float !== undefined) data.settings.float = rawSettings.float ? 1 : 0;
   // Older saves started music on by default; the new default is silent until asked.
   if (settingsVersion < 2 && data.settings.music === 0.45) data.settings.music = 0;
   if (!Array.isArray(data.unlocks) || !data.unlocks.length) data.unlocks = base.unlocks;

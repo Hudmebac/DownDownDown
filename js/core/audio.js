@@ -166,6 +166,10 @@ export class Audio {
         this.noise({ dur: 0.2, gain: 0.12, filter: 2200 });
         this.tone({ freq: 180, to: 90, dur: 0.18, type: 'sawtooth', gain: 0.08 });
         break;
+      case 'dodge':
+        this.tone({ freq: 740, to: 1180, dur: 0.1, type: 'triangle', gain: 0.12 });
+        this.tone({ freq: 1180, to: 1560, dur: 0.12, type: 'sine', gain: 0.07, delay: 0.02 });
+        break;
       case 'land':
         this.tone({ freq: 160, to: 90, dur: 0.1, type: 'sine', gain: 0.13 });
         break;

@@ -26,11 +26,11 @@
 | :--- | :--- | :--- |
 | Move | `A` / `D` or `←` / `→` | left / right pads |
 | Jump | `Space`, `W`, `↑` | jump pad |
-| Glide | hold jump while falling | hold jump pad |
+| Dive / drop | `S`, `↓` | dive pad |
 | Dash | `Shift` | dash pad |
 | Pause | `Esc` / `P` | pause button |
 
-> 🪽 Holding jump in the air opens your wings and slows the fall; dropping without gliding builds speed.
+> 🪽 **Float** is the default fall mode: your wings open on every fall, and holding **S / ↓** (or the DIVE pad) folds them into a dive. Holding jump flares them wider. Prefer the old wings-on-demand feel? Switch **Settings → Fall Mode** to *Hold Jump*.
 >
 > 🎯 One air jump by default, two for characters that pay for it.
 
@@ -40,7 +40,7 @@
 
 ### 🧩 World Generation
 
-- **Designed chunks, not scatter.** The world streams in 720 px chunks, each built from one of a dozen hand-authored patterns: zigzag, shaft, crumble, saw alley, laser gauntlet, bounce, islands, gemfall, switchback, funnel, cascade, laser gate. A path-existence check adds a safety ladder if a chunk ever seals itself.
+- **Designed chunks, not scatter.** The world streams in 720 px chunks, each built from one of a dozen hand-authored patterns: zigzag, shaft, crumble, saw alley, beam gates, bounce, islands, gemfall, switchback, funnel, cascade. A path-existence check adds a safety ladder if a chunk ever seals itself.
 - **Patterns escalate with depth.** Higher tiers unlock harder patterns as `floor(depth / 110)` climbs, capped at tier 14.
 
 ### 🏔️ Biomes
@@ -55,10 +55,13 @@
 
 - **Combo and perfect landings.** Each gem extends the chain; the multiplier is `1 + floor(chain / 5)`, capped at 9.
 - Landing with no jumps used and little horizontal speed pays a perfect-landing bonus.
+- **Slip.** A dash carries you through hazards unharmed and reopens the chain window, so a well-timed dash can hold a combo together between gem clusters.
+- **Plunge.** A gem taken while plunging — diving with Float on, or after a long unwinged drop — adds two chain links instead of one.
 
 ### ⚡ Power-Ups
 
 - Power-ups: shield, magnet, slow time and feather glide.
+- Magnets are the most common drop — about one chunk in four carries one, resting on a ledge top or hovering in a gem chain — always in a spot a normal fall can reach.
 - Three hearts (four with an upgrade), a dash, and a shard payout itemised by depth, gems, score, perfect landings and biomes.
 
 ---

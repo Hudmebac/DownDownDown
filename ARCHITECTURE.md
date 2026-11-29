@@ -55,19 +55,23 @@ The smoke test stubs the DOM/canvas, boots a real `Game`, plays ~60 seconds of s
 
 Fixed 1/60 updates with an accumulator (max 4 steps per frame), rendering once per frame, `input.endFrame()` last.
 
-The game is built around **designed chunks**, not random scatter: each chunk is 720px tall, picks one pattern (zigzag, shaft, crumble, saw alley, laser gauntlet, bounce, islands, gemfall, switchback, funnel, cascade, laser gate), and is seeded so a run can be reproduced from `world.seed` + chunk index.
+The game is built around **designed chunks**, not random scatter: each chunk is 720px tall, picks one pattern (zigzag, shaft, crumble, saw alley, beam gates, bounce, islands, gemfall, switchback, funnel, cascade), and is seeded so a run can be reproduced from `world.seed` + chunk index.
 
 Patterns unlock as `tierForDepth` rises (`floor(depth/110)`, capped at 14). `buildChunk` finishes with `ensurePath`: if `pathExists` finds no traversable route down the chunk, it adds a centre safety ladder and clears hazards around it. Lasers (`Builder.beam`) are wall-mounted and capped at `VIEW.w - 420`, so they always leave an open lane — never a full-width wall.
+
+`Builder.plat` nudges a solid ledge out from directly under another solid one (falling back to `crumble` when there is no room), `driftLedges` adds ledges that sweep sideways (`range` 110–200px), and `Builder.gem` drops a gem that sits beside another at the same height, so chains read as vertical descents.
 
 ## Core mechanics
 
 - Gravity-driven fall; `coyote` + jump buffer + one air jump (two for some characters); Shift dash.
-- Holding jump while falling engages wings: descent drops to `PHYS.wingFall` (Wisp/Feather to `glideFall`).
+- Dash is a dodge: for `PHYS.dashTime` the player is immune to hazards, and an overlap calls `onDodge` (`SCORE.dodge`, chain window reopened, no link added). A gem taken while `player.plunging` (at `PHYS.plungeFall` — a dive, or a long unwinged drop) adds `SCORE.plungeChain` links.
+- Two fall modes, picked in Settings (`settings.float`): **Float** (default) opens the wings on every fall at `PHYS.floatFall`, with jump flaring to `glideFall` and Down folding into a dive at `world.maxFall + PHYS.diveBonus`; **Hold Jump** only opens the wings while jump is held (`PHYS.wingFall`, Wisp/Feather to `glideFall`).
   Falling without wings builds `fallTime`, which raises the terminal speed by up to `PHYS.fallBoost`.
+- `touchLayout(hand, size, floatMode)` adds a DIVE pad above jump when Float is on; Down also drops through cloud ledges.
 - Storm front descends continuously (`STORM`) and damages campers — it is the pacing clock.
 - Combo: each gem adds chain; multiplier `1 + floor(chain/5)` capped at 9, 2.6s window.
 - Perfect landing: land with no jumps used and low horizontal speed for bonus score.
-- Powerups: shield, magnet, slow time (0.42x hazard speed), feather/glide.
+- Powerups: shield, magnet, slow time (0.42x hazard speed), feather/glide. Magnets are weighted double in the general roll and get an extra drop (26% of chunks) — see `pickPower` / `magnetDrop` in `levelgen.js`. Every power goes through `placePower`, which only uses a ledge top or open air with a clear drop above (`clearSpot`), so a pickup can never spawn inside a slab or in a ledge's shadow.
 - Depth in metres = world px / 32. Biome thresholds live in `BIOMES[].at`; eight biomes run from The Skywell to World's Core at 3700m.
 - **Descents:** every `CYCLE.depth` (3800m) a full pass finishes and the next descent starts. Biomes and pattern tiers reset, chunk seeds are offset by cycle, the storm keeps one steady pace at every depth (it only hurries when you have opened a big lead) and hazards sharpen 10% per descent (capped at 1.8x). Total depth keeps counting, so the run never completes — the hazards just bite harder.
 - 3 hearts, max 4; run ends at 0. Score → shards → shop/missions.

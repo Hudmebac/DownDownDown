@@ -77,7 +77,7 @@ export class World {
     this.localDepth = this.depthM - this.cycle * CYCLE.depth;
     const hazardBoost = 1 + Math.min(0.8, this.cycle * CYCLE.hazardStep);
     this.hazardScale = Math.min(CYCLE.maxHazard, (player.powerups.slow > 0 ? 0.42 : 1) * hazardBoost);
-    this.maxFall = PHYS.maxFall + Math.min(90, this.depthM * 0.08);
+    this.maxFall = PHYS.maxFall + Math.min(60, this.depthM * 0.05);
     // Crossing into a new descent stuns the storm for a moment: it keeps
     // crawling while you drop into the fresh layout, then picks the pace back up.
     if (this.cycleChanged) this.stormGrace = STORM.cycleGrace;
@@ -117,6 +117,15 @@ export class World {
       if (player.invuln > 0) continue;
       const r = hazardRect(h);
       if (r && aabb(hb.x, hb.y, hb.w, hb.h, r.x, r.y, r.w, r.h)) {
+        // A dash slips through hazards. The edge wall is not a dodge target:
+        // its shove is handled separately and should never pay out.
+        if (player.dashTimer > 0 && h.type !== 'wall') {
+          if (!player.dashDodged) {
+            player.dashDodged = true;
+            handlers.onDodge?.();
+          }
+          continue;
+        }
         handlers.onHurt?.(h);
         break;
       }
