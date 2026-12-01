@@ -12,6 +12,7 @@
 
 ## 🎮 Play
 
+- **[downdowndown.netlify.app](https://downdowndown.netlify.app)** — play the live build in a browser, no install.
 - **`DownDownDown.html`** — the entire game in one file. Double-click it. No server, no install.
 - **`dist/index.html`** — the same build laid out for hosting, with the soundtrack beside it.
 - **`index.html`** — the multi-file development version. Browsers block ES modules on `file://`, so serve it (`npm start`) or use `serve-web.bat`.
