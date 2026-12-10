@@ -66,6 +66,14 @@ export class Screens {
     ctx.textAlign = 'left';
     ctx.font = font(52, 900);
     const word = 'DOWN';
+    // One gradient for all thirty-six letters, rebuilt only when the biome colour
+    // changes, instead of thirty-six gradients every frame.
+    if (!this._titleGrad || this._titleGrad.color !== pal.accent) {
+      const grad = ctx.createLinearGradient(0, -38, 0, 8);
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(1, pal.accent);
+      this._titleGrad = { color: pal.accent, grad };
+    }
     for (let row = 0; row < 3; row++) {
       const baseY = 128 + row * 50 + Math.sin(t * 1.3 + row * 0.7) * 3;
       const sway = Math.sin(t * 0.9 + row) * 5;
@@ -74,14 +82,11 @@ export class Screens {
         const ch = word[i];
         const w = ctx.measureText(ch).width;
         const o = this.titleOffset(row, i, t);
-        const grad = ctx.createLinearGradient(0, -38, 0, 8);
-        grad.addColorStop(0, '#ffffff');
-        grad.addColorStop(1, pal.accent);
         ctx.save();
         ctx.globalAlpha = o.alpha;
         ctx.translate(sway + x + o.dx, baseY + o.dy);
         ctx.rotate(o.rot);
-        ctx.fillStyle = grad;
+        ctx.fillStyle = this._titleGrad.grad;
         ctx.shadowColor = alpha(pal.accent, 0.55);
         ctx.shadowBlur = 26;
         ctx.fillText(ch, 0, 0);

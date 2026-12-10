@@ -55,6 +55,8 @@ The smoke test stubs the DOM/canvas, boots a real `Game`, plays ~60 seconds of s
 
 Fixed 1/60 updates with an accumulator (max 4 steps per frame), rendering once per frame, `input.endFrame()` last.
 
+Frame cost follows painted pixels, not game logic, so `resize()` caps the canvas backing store at `CANVAS_BUDGET_PX` (1.6M pixels) however large the screen and its device pixel ratio are, and skips the reallocation when the size is unchanged. The letterbox bands are painted once per resize; the sky, glow, halo, menu glow and wall gradients are cached.
+
 The game is built around **designed chunks**, not random scatter: each chunk is 720px tall, picks one pattern (zigzag, shaft, crumble, saw alley, beam gates, bounce, islands, gemfall, switchback, funnel, cascade), and is seeded so a run can be reproduced from `world.seed` + chunk index.
 
 Patterns unlock as `tierForDepth` rises (`floor(depth/110)`, capped at 14). `buildChunk` finishes with `ensurePath`: if `pathExists` finds no traversable route down the chunk, it adds a centre safety ladder and clears hazards around it. Lasers (`Builder.beam`) are wall-mounted and capped at `VIEW.w - 420`, so they always leave an open lane — never a full-width wall.

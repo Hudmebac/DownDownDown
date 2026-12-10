@@ -1,4 +1,8 @@
 export const VIEW = { w: 960, h: 600 };
+// Frame cost follows canvas pixels, so a tablet screen full of 2x pixels is more
+// than the browser can paint sixty times a second. Keep the backing store near
+// this many pixels and let the vector art carry the sharpness.
+export const CANVAS_BUDGET_PX = 1.6e6;
 export const CHUNK_H = 720;
 export const SAVE_KEY = 'ddd.save.v2';
 export const PX_PER_METER = 32;

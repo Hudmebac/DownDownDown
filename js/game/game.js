@@ -1,4 +1,4 @@
-import { BIOMES, PX_PER_METER, SCORE, STORM, VIEW, biomeIndexAt } from './config.js';
+import { BIOMES, CANVAS_BUDGET_PX, PX_PER_METER, SCORE, STORM, VIEW, biomeIndexAt } from './config.js';
 import { TAU, alpha, clamp, damp, fmt, mixPalette, rr } from '../core/utils.js';
 import { Input } from '../core/input.js';
 import { Audio } from '../core/audio.js';
@@ -159,7 +159,6 @@ export class Game {
 
   resize() {
     if (typeof window === 'undefined') return;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
     const mobile = this.mobileView;
     const root = typeof document !== 'undefined' ? document.documentElement : null;
     if (root && root.classList) root.classList.toggle('mobile-view', mobile);
@@ -174,21 +173,55 @@ export class Game {
       cssW = Math.max(1, Math.floor(VIEW.w * fit));
       cssH = Math.max(1, Math.floor(VIEW.h * fit));
     }
+    // A full-bleed 2x tablet screen is 3.1 megapixels, and painting that costs
+    // more than the game logic does. Cap the backing store at the pixel budget.
+    const dpr = Math.min(2, window.devicePixelRatio || 1, Math.sqrt(CANVAS_BUDGET_PX / (cssW * cssH)));
     // the game always draws in a 960x600 design space; mobile mode centres it in a full-bleed canvas
     const s = Math.min(cssW / VIEW.w, cssH / VIEW.h);
     const ox = mobile ? Math.round((cssW - VIEW.w * s) / 2) : 0;
     const oy = mobile ? Math.round((cssH - VIEW.h * s) / 2) : 0;
     this.canvas.style.width = `${cssW}px`;
     this.canvas.style.height = `${cssH}px`;
-    this.canvas.width = Math.floor(cssW * dpr);
-    this.canvas.height = Math.floor(cssH * dpr);
+    // Assigning width or height throws away the whole backing store, so a phone
+    // that fires a resize for its collapsing URL bar must not pay for an
+    // unchanged size.
+    const pxW = Math.max(1, Math.round(cssW * dpr));
+    const pxH = Math.max(1, Math.round(cssH * dpr));
+    if (this.canvas.width !== pxW) this.canvas.width = pxW;
+    if (this.canvas.height !== pxH) this.canvas.height = pxH;
     this._scale = s * dpr;
     this._ox = ox * dpr;
     this._oy = oy * dpr;
     this._view = { s, ox, oy };
     this.canvas.__view = this._view;
     this.ctx.imageSmoothingEnabled = true;
+    // The letterbox bands never change until the next size change, so paint them
+    // here once instead of filling the whole canvas on every frame.
+    if (ox || oy) this._paintGutters();
     this._applyDisplayChrome(mobile, cssW, cssH);
+  }
+
+  _paintGutters() {
+    const ctx = this.ctx;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const gutter = ctx.createLinearGradient(0, 0, 0, this.canvas.height);
+    gutter.addColorStop(0, '#0a1424');
+    gutter.addColorStop(1, '#04060b');
+    ctx.fillStyle = gutter;
+    ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+  }
+
+  // Gradients are pure functions of the palette and the design space, so build
+  // each one once and reuse it. Rebuilding them every frame is wasted work.
+  _gradient(key, build) {
+    if (!this._gradCache) this._gradCache = new Map();
+    const hit = this._gradCache.get(key);
+    if (hit) return hit;
+    // A biome blend makes a new palette colour every frame, so keep the map small.
+    if (this._gradCache.size >= 32) this._gradCache.clear();
+    const grad = build(this.ctx);
+    this._gradCache.set(key, grad);
+    return grad;
   }
 
   _applyDisplayChrome(mobile, cssW, cssH) {
@@ -729,15 +762,8 @@ export class Game {
 
   render() {
     const ctx = this.ctx;
-    if (this._ox || this._oy) {
-      // paint the letterbox gutters so the app-mode canvas never shows page background
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      const gutter = ctx.createLinearGradient(0, 0, 0, this.canvas.height);
-      gutter.addColorStop(0, '#0a1424');
-      gutter.addColorStop(1, '#04060b');
-      ctx.fillStyle = gutter;
-      ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
-    }
+    // The letterbox bands are painted once in resize(), so the frame only has to
+    // draw the game view on top of them.
     ctx.setTransform(this._scale, 0, 0, this._scale, this._ox, this._oy);
     this.ui.begin();
 
@@ -808,17 +834,21 @@ export class Game {
   }
 
   renderBackground(ctx, cam, pal, animate) {
-    const g = ctx.createLinearGradient(0, 0, 0, VIEW.h);
-    g.addColorStop(0, pal.skyTop);
-    g.addColorStop(0.55, pal.skyMid);
-    g.addColorStop(1, pal.skyBot);
-    ctx.fillStyle = g;
+    ctx.fillStyle = this._gradient(`sky|${pal.skyTop}|${pal.skyMid}|${pal.skyBot}`, (c) => {
+      const g = c.createLinearGradient(0, 0, 0, VIEW.h);
+      g.addColorStop(0, pal.skyTop);
+      g.addColorStop(0.55, pal.skyMid);
+      g.addColorStop(1, pal.skyBot);
+      return g;
+    });
     ctx.fillRect(0, 0, VIEW.w, VIEW.h);
 
-    const glow = ctx.createRadialGradient(VIEW.w * 0.5, VIEW.h * 0.3, 20, VIEW.w * 0.5, VIEW.h * 0.3, VIEW.w * 0.7);
-    glow.addColorStop(0, alpha(pal.glow, 0.24));
-    glow.addColorStop(1, alpha(pal.glow, 0));
-    ctx.fillStyle = glow;
+    ctx.fillStyle = this._gradient(`glow|${pal.glow}`, (c) => {
+      const glow = c.createRadialGradient(VIEW.w * 0.5, VIEW.h * 0.3, 20, VIEW.w * 0.5, VIEW.h * 0.3, VIEW.w * 0.7);
+      glow.addColorStop(0, alpha(pal.glow, 0.24));
+      glow.addColorStop(1, alpha(pal.glow, 0));
+      return glow;
+    });
     ctx.fillRect(0, 0, VIEW.w, VIEW.h);
 
     const layers = [
@@ -864,31 +894,37 @@ export class Game {
     }
 
     if (animate) {
-      const gx = VIEW.w * 0.72;
-      const gy = VIEW.h * 0.22;
-      const halo = ctx.createRadialGradient(gx, gy, 8, gx, gy, 190);
-      halo.addColorStop(0, alpha(pal.accent2, 0.28));
-      halo.addColorStop(1, alpha(pal.accent2, 0));
-      ctx.fillStyle = halo;
+      ctx.fillStyle = this._gradient(`halo|${pal.accent2}`, (c) => {
+        const gx = VIEW.w * 0.72;
+        const gy = VIEW.h * 0.22;
+        const halo = c.createRadialGradient(gx, gy, 8, gx, gy, 190);
+        halo.addColorStop(0, alpha(pal.accent2, 0.28));
+        halo.addColorStop(1, alpha(pal.accent2, 0));
+        return halo;
+      });
       ctx.fillRect(0, 0, VIEW.w, VIEW.h);
     }
   }
 
   renderMenuGlow(ctx) {
-    const grad = ctx.createLinearGradient(0, VIEW.h * 0.78, 0, VIEW.h);
-    grad.addColorStop(0, 'rgba(4,8,16,0)');
-    grad.addColorStop(1, 'rgba(4,8,16,0.75)');
-    ctx.fillStyle = grad;
+    ctx.fillStyle = this._gradient('menuGlow', (c) => {
+      const grad = c.createLinearGradient(0, VIEW.h * 0.78, 0, VIEW.h);
+      grad.addColorStop(0, 'rgba(4,8,16,0)');
+      grad.addColorStop(1, 'rgba(4,8,16,0.75)');
+      return grad;
+    });
     ctx.fillRect(0, VIEW.h * 0.78, VIEW.w, VIEW.h * 0.22);
   }
 
   renderWalls(ctx, pal) {
     for (const side of [0, 1]) {
       const x = side === 0 ? 0 : VIEW.w - 14;
-      const grad = ctx.createLinearGradient(x, 0, x + 14, 0);
-      grad.addColorStop(0, 'rgba(3,6,12,0.92)');
-      grad.addColorStop(1, 'rgba(3,6,12,0.35)');
-      ctx.fillStyle = grad;
+      ctx.fillStyle = this._gradient(`wall|${side}`, (c) => {
+        const grad = c.createLinearGradient(x, 0, x + 14, 0);
+        grad.addColorStop(0, 'rgba(3,6,12,0.92)');
+        grad.addColorStop(1, 'rgba(3,6,12,0.35)');
+        return grad;
+      });
       ctx.fillRect(x, 0, 14, VIEW.h);
       ctx.fillStyle = alpha(pal.accent, 0.18);
       ctx.fillRect(side === 0 ? 12 : VIEW.w - 15, 0, 2, VIEW.h);
@@ -921,6 +957,8 @@ export class Game {
     if (sy < -160) return;
     const h = Math.min(sy, VIEW.h);
     if (h > 0) {
+      // The storm edge moves every frame, so this gradient is built fresh: one
+      // build a frame is cheaper than a cache that changes key every frame.
       const g = ctx.createLinearGradient(0, 0, 0, h);
       g.addColorStop(0, 'rgba(5,2,10,0.99)');
       g.addColorStop(0.6, 'rgba(20,5,30,0.92)');

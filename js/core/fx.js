@@ -164,10 +164,18 @@ export class FX {
   }
 }
 
+// The vignette sits on top of almost every frame, so keep its gradient instead
+// of rebuilding it sixty times a second.
+let vignetteCache = null;
+
 export function vignette(ctx, w, h, strength = 0.55, color = '#000000') {
-  const g = ctx.createRadialGradient(w / 2, h / 2, h * 0.35, w / 2, h / 2, h * 0.85);
-  g.addColorStop(0, alpha(color, 0));
-  g.addColorStop(1, alpha(color, strength));
-  ctx.fillStyle = g;
+  const c = vignetteCache;
+  if (!c || c.ctx !== ctx || c.w !== w || c.h !== h || c.strength !== strength || c.color !== color) {
+    const g = ctx.createRadialGradient(w / 2, h / 2, h * 0.35, w / 2, h / 2, h * 0.85);
+    g.addColorStop(0, alpha(color, 0));
+    g.addColorStop(1, alpha(color, strength));
+    vignetteCache = { ctx, w, h, strength, color, g };
+  }
+  ctx.fillStyle = vignetteCache.g;
   ctx.fillRect(0, 0, w, h);
 }
