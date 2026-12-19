@@ -13,7 +13,7 @@
 ## 🎮 Play
 
 - **[downdowndown.netlify.app](https://downdowndown.netlify.app)** — play the live build in a browser, no install. The title screen also links to the download.
-- **[Download for Windows](downloads/DownDownDown-Setup.exe)** — the installer. Pick a folder, click Install, then click Finish and the game opens. Desktop and Start Menu shortcuts are added. No administrator password needed. Windows may warn that the file is not commonly downloaded because the installer is new and unsigned: choose **More info**, then **Run anyway**.
+- **[Download for Windows](downloads/DownDownDown-Setup.exe)** — the installer. Pick a folder, click Install, then click Finish and the game opens. Desktop and Start Menu shortcuts are added. No administrator password needed. Windows may warn that the file is not commonly downloaded because the installer is new and unsigned: choose **Keep**, then **More info** → **Run anyway**.
 - **[Portable zip](downloads/DownDownDown-Portable.zip)** — the same files without an installer. Unzip anywhere and run `Play Down Down Down.cmd`.
 - **`DownDownDown.html`** — the entire game in one file. Double-click it. No server, no install.
 - **`dist/index.html`** — the same build laid out for hosting, with the soundtrack beside it.
