@@ -115,7 +115,10 @@ ${css}
       </div>
     </section>
   </div>
-  <a id="download-desktop" href="downloads/DownDownDown-Setup.exe" download="DownDownDown-Setup.exe" hidden>Download for Windows</a>
+  <div id="download-box" hidden>
+    <a id="download-desktop" href="downloads/DownDownDown-Setup.exe" download="DownDownDown-Setup.exe">Download for Windows</a>
+    <p class="download-note">New file: Windows may ask you to confirm. Choose <strong>More info</strong>, then <strong>Run anyway</strong>.</p>
+  </div>
   <pre id="fatal-error" hidden></pre>
   <noscript>Down, Down, Down needs JavaScript enabled.</noscript>
   <script>

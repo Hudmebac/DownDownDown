@@ -227,12 +227,24 @@ html.mobile-view #serve-notice {
 }
 
 /* Download link over the title screen: browser play stays the default, the
-   desktop installer is one click away. Hidden on touch screens. */
-#download-desktop {
+   desktop installer is one click away. The box sits above the host's badge in
+   the bottom-right corner and hides on touch screens. */
+#download-box {
   position: fixed;
   right: 18px;
-  bottom: 18px;
+  bottom: 64px;
   z-index: 10;
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: 12px;
+}
+
+#download-box[hidden] {
+  display: none;
+}
+
+#download-desktop {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -252,12 +264,21 @@ html.mobile-view #serve-notice {
   color: #ffffff;
 }
 
-#download-desktop[hidden] {
-  display: none;
+.download-note {
+  max-width: 250px;
+  text-align: right;
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: rgba(238, 244, 255, 0.55);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+}
+
+.download-note strong {
+  color: rgba(238, 244, 255, 0.85);
 }
 
 @media (hover: none) {
-  #download-desktop {
+  #download-box {
     display: none;
   }
 }

@@ -236,12 +236,24 @@ html.mobile-view #serve-notice {
 }
 
 /* Download link over the title screen: browser play stays the default, the
-   desktop installer is one click away. Hidden on touch screens. */
-#download-desktop {
+   desktop installer is one click away. The box sits above the host's badge in
+   the bottom-right corner and hides on touch screens. */
+#download-box {
   position: fixed;
   right: 18px;
-  bottom: 18px;
+  bottom: 64px;
   z-index: 10;
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: 12px;
+}
+
+#download-box[hidden] {
+  display: none;
+}
+
+#download-desktop {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -261,12 +273,21 @@ html.mobile-view #serve-notice {
   color: #ffffff;
 }
 
-#download-desktop[hidden] {
-  display: none;
+.download-note {
+  max-width: 250px;
+  text-align: right;
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: rgba(238, 244, 255, 0.55);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+}
+
+.download-note strong {
+  color: rgba(238, 244, 255, 0.85);
 }
 
 @media (hover: none) {
-  #download-desktop {
+  #download-box {
     display: none;
   }
 }
@@ -303,7 +324,10 @@ html.mobile-view #serve-notice {
       </div>
     </section>
   </div>
-  <a id="download-desktop" href="downloads/DownDownDown-Setup.exe" download="DownDownDown-Setup.exe" hidden>Download for Windows</a>
+  <div id="download-box" hidden>
+    <a id="download-desktop" href="downloads/DownDownDown-Setup.exe" download="DownDownDown-Setup.exe">Download for Windows</a>
+    <p class="download-note">New file: Windows may ask you to confirm. Choose <strong>More info</strong>, then <strong>Run anyway</strong>.</p>
+  </div>
   <pre id="fatal-error" hidden></pre>
   <noscript>Down, Down, Down needs JavaScript enabled.</noscript>
   <script>
@@ -8885,14 +8909,14 @@ class Game {
     return grad;
   }
 
-  // The desktop download link is plain HTML; show it only on the title screen.
+  // The desktop download box is plain HTML; show it only on the title screen.
   _syncDownloadLink() {
     if (this._dlLink === undefined) {
       // Only the hosted page has the downloads folder beside it; a copy opened
       // from disk (the installed game) hides the link.
       const hosted = typeof location !== 'undefined' && (location.protocol === 'http:' || location.protocol === 'https:');
       this._dlLink = hosted && typeof document !== 'undefined' && typeof document.getElementById === 'function'
-        ? document.getElementById('download-desktop')
+        ? document.getElementById('download-box')
         : null;
     }
     if (!this._dlLink) return;

@@ -224,14 +224,14 @@ export class Game {
     return grad;
   }
 
-  // The desktop download link is plain HTML; show it only on the title screen.
+  // The desktop download box is plain HTML; show it only on the title screen.
   _syncDownloadLink() {
     if (this._dlLink === undefined) {
       // Only the hosted page has the downloads folder beside it; a copy opened
       // from disk (the installed game) hides the link.
       const hosted = typeof location !== 'undefined' && (location.protocol === 'http:' || location.protocol === 'https:');
       this._dlLink = hosted && typeof document !== 'undefined' && typeof document.getElementById === 'function'
-        ? document.getElementById('download-desktop')
+        ? document.getElementById('download-box')
         : null;
     }
     if (!this._dlLink) return;
