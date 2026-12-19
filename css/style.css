@@ -225,3 +225,39 @@ html.mobile-view #serve-notice {
   background: rgba(110, 231, 255, 0.16);
   color: #ffffff;
 }
+
+/* Download link over the title screen: browser play stays the default, the
+   desktop installer is one click away. Hidden on touch screens. */
+#download-desktop {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(110, 231, 255, 0.45);
+  background: rgba(8, 14, 26, 0.82);
+  color: #eef4ff;
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+#download-desktop:hover {
+  background: rgba(110, 231, 255, 0.18);
+  color: #ffffff;
+}
+
+#download-desktop[hidden] {
+  display: none;
+}
+
+@media (hover: none) {
+  #download-desktop {
+    display: none;
+  }
+}

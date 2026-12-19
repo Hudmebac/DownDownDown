@@ -12,7 +12,9 @@
 
 ## 🎮 Play
 
-- **[downdowndown.netlify.app](https://downdowndown.netlify.app)** — play the live build in a browser, no install.
+- **[downdowndown.netlify.app](https://downdowndown.netlify.app)** — play the live build in a browser, no install. The title screen also links to the download.
+- **[Download for Windows](downloads/DownDownDown-Setup.exe)** — the installer. Pick a folder, click Install, then play from the Desktop or Start Menu shortcut. No administrator password needed.
+- **[Portable zip](downloads/DownDownDown-Portable.zip)** — the same files without an installer. Unzip anywhere and run `Play Down Down Down.cmd`.
 - **`DownDownDown.html`** — the entire game in one file. Double-click it. No server, no install.
 - **`dist/index.html`** — the same build laid out for hosting, with the soundtrack beside it.
 - **`index.html`** — the multi-file development version. Browsers block ES modules on `file://`, so serve it (`npm start`) or use `serve-web.bat`.
@@ -139,6 +141,7 @@ ARCHITECTURE.md          deeper notes on the loop, states, chunks and save forma
 npm start                     # python -m http.server 8080 → http://localhost:8080/
 npm run smoke                 # headless boot + ~60 s of scripted gameplay
 node tools/build-single.mjs   # rebuild DownDownDown.html and dist/
+npm run desktop               # rebuild downloads/ Setup.exe and Portable.zip (needs NSIS for the installer)
 ```
 
 > 🔨 `tools/build-single.mjs` inlines the HTML template, CSS and every ES module into `DownDownDown.html`. Run it after touching anything in `js/` or `css/`, or the single-file build will be stale.

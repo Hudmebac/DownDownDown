@@ -235,6 +235,42 @@ html.mobile-view #serve-notice {
   color: #ffffff;
 }
 
+/* Download link over the title screen: browser play stays the default, the
+   desktop installer is one click away. Hidden on touch screens. */
+#download-desktop {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(110, 231, 255, 0.45);
+  background: rgba(8, 14, 26, 0.82);
+  color: #eef4ff;
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+#download-desktop:hover {
+  background: rgba(110, 231, 255, 0.18);
+  color: #ffffff;
+}
+
+#download-desktop[hidden] {
+  display: none;
+}
+
+@media (hover: none) {
+  #download-desktop {
+    display: none;
+  }
+}
+
   </style>
   <style>
     #fatal-error {
@@ -267,6 +303,7 @@ html.mobile-view #serve-notice {
       </div>
     </section>
   </div>
+  <a id="download-desktop" href="downloads/DownDownDown-Setup.exe" download="DownDownDown-Setup.exe" hidden>Download for Windows</a>
   <pre id="fatal-error" hidden></pre>
   <noscript>Down, Down, Down needs JavaScript enabled.</noscript>
   <script>
@@ -8848,6 +8885,24 @@ class Game {
     return grad;
   }
 
+  // The desktop download link is plain HTML; show it only on the title screen.
+  _syncDownloadLink() {
+    if (this._dlLink === undefined) {
+      // Only the hosted page has the downloads folder beside it; a copy opened
+      // from disk (the installed game) hides the link.
+      const hosted = typeof location !== 'undefined' && (location.protocol === 'http:' || location.protocol === 'https:');
+      this._dlLink = hosted && typeof document !== 'undefined' && typeof document.getElementById === 'function'
+        ? document.getElementById('download-desktop')
+        : null;
+    }
+    if (!this._dlLink) return;
+    const show = this.state === 'MENU';
+    if (this._dlShown !== show) {
+      this._dlShown = show;
+      this._dlLink.hidden = !show;
+    }
+  }
+
   _applyDisplayChrome(mobile, cssW, cssH) {
     if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return;
     const hint = document.getElementById('rotate-hint');
@@ -9386,6 +9441,7 @@ class Game {
 
   render() {
     const ctx = this.ctx;
+    this._syncDownloadLink();
     // The letterbox bands are painted once in resize(), so the frame only has to
     // draw the game view on top of them.
     ctx.setTransform(this._scale, 0, 0, this._scale, this._ox, this._oy);

@@ -224,6 +224,24 @@ export class Game {
     return grad;
   }
 
+  // The desktop download link is plain HTML; show it only on the title screen.
+  _syncDownloadLink() {
+    if (this._dlLink === undefined) {
+      // Only the hosted page has the downloads folder beside it; a copy opened
+      // from disk (the installed game) hides the link.
+      const hosted = typeof location !== 'undefined' && (location.protocol === 'http:' || location.protocol === 'https:');
+      this._dlLink = hosted && typeof document !== 'undefined' && typeof document.getElementById === 'function'
+        ? document.getElementById('download-desktop')
+        : null;
+    }
+    if (!this._dlLink) return;
+    const show = this.state === 'MENU';
+    if (this._dlShown !== show) {
+      this._dlShown = show;
+      this._dlLink.hidden = !show;
+    }
+  }
+
   _applyDisplayChrome(mobile, cssW, cssH) {
     if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return;
     const hint = document.getElementById('rotate-hint');
@@ -762,6 +780,7 @@ export class Game {
 
   render() {
     const ctx = this.ctx;
+    this._syncDownloadLink();
     // The letterbox bands are painted once in resize(), so the frame only has to
     // draw the game view on top of them.
     ctx.setTransform(this._scale, 0, 0, this._scale, this._ox, this._oy);

@@ -6,6 +6,7 @@
   "description": "An endless descent — canvas platformer with designed level patterns, combos and persistent progression.",
   "scripts": {
     "start": "python -m http.server 8080",
-    "smoke": "node tools/smoke.mjs"
+    "smoke": "node tools/smoke.mjs",
+    "desktop": "node tools/build-desktop.mjs"
   }
 }

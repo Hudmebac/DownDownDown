@@ -115,6 +115,7 @@ ${css}
       </div>
     </section>
   </div>
+  <a id="download-desktop" href="downloads/DownDownDown-Setup.exe" download="DownDownDown-Setup.exe" hidden>Download for Windows</a>
   <pre id="fatal-error" hidden></pre>
   <noscript>Down, Down, Down needs JavaScript enabled.</noscript>
   <script>
@@ -155,6 +156,21 @@ for (const file of usedSound) {
   if (fs.existsSync(src)) fs.copyFileSync(src, path.join(distSound, file));
 }
 
+// Desktop downloads live in downloads/ and are served beside the game page.
+const downloadsDir = path.join(root, 'downloads');
+let copiedDownloads = 0;
+if (fs.existsSync(downloadsDir)) {
+  const distDownloads = path.join(distDir, 'downloads');
+  fs.mkdirSync(distDownloads, { recursive: true });
+  for (const file of fs.readdirSync(downloadsDir)) {
+    const src = path.join(downloadsDir, file);
+    if (fs.statSync(src).isFile()) {
+      fs.copyFileSync(src, path.join(distDownloads, file));
+      copiedDownloads++;
+    }
+  }
+}
+
 const kb = (Buffer.byteLength(html) / 1024).toFixed(1);
 console.log(`built DownDownDown.html (${kb} KB, ${ORDER.length} modules, ${seen.size} top-level names)`);
-console.log(`built dist/ (index.html + ${usedSound.length} tracks)`);
+console.log(`built dist/ (index.html + ${usedSound.length} tracks${copiedDownloads ? ` + ${copiedDownloads} downloads` : ''})`);
