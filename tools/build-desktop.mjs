@@ -1,6 +1,7 @@
 // Builds the desktop downloads: a Windows installer (Setup.exe) and a portable
 // zip. Needs NSIS (makensis) on the PATH, or the MAKENSIS variable set.
-// Output goes to downloads/ and is copied into dist/downloads/ for the site.
+// Set SIGN_PFX (a .pfx/.p12 certificate file) and SIGN_PFX_PASS (its password)
+// to sign Setup.exe. Output goes to downloads/ and is copied into dist/downloads/.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -48,6 +49,54 @@ function findMakensis() {
   return null;
 }
 
+// Signing tools: signtool on Windows (from the Windows SDK) or osslsigncode.
+function hasCommand(cmd) {
+  return !spawnSync(cmd, [], { stdio: 'ignore' }).error;
+}
+
+function findSignTool() {
+  if (process.env.SIGNTOOL) return { kind: 'signtool', bin: process.env.SIGNTOOL };
+  if (process.env.OSSLSIGNCODE) return { kind: 'osslsigncode', bin: process.env.OSSLSIGNCODE };
+  if (process.platform === 'win32' && hasCommand('signtool')) return { kind: 'signtool', bin: 'signtool' };
+  if (hasCommand('osslsigncode')) return { kind: 'osslsigncode', bin: 'osslsigncode' };
+  return null;
+}
+
+function signInstaller(exe) {
+  if (!process.env.SIGN_PFX) {
+    console.log('SIGN_PFX not set: skipped signing DownDownDown-Setup.exe (file stays unsigned)');
+    return;
+  }
+  const pfx = path.resolve(process.env.SIGN_PFX);
+  if (!fs.existsSync(pfx)) throw new Error(`SIGN_PFX file not found: ${pfx}`);
+  const pass = process.env.SIGN_PFX_PASS || '';
+  const stamp = process.env.SIGN_TIMESTAMP || 'http://timestamp.digicert.com';
+  const tool = findSignTool();
+  if (!tool) {
+    throw new Error('SIGN_PFX is set, but no signing tool was found. Install signtool (Windows SDK) or osslsigncode, or set SIGNTOOL / OSSLSIGNCODE.');
+  }
+  if (tool.kind === 'signtool') {
+    const args = ['sign', '/fd', 'SHA256', '/f', pfx];
+    if (pass) args.push('/p', pass);
+    args.push('/tr', stamp, '/td', 'SHA256', exe);
+    run(tool.bin, args);
+  } else {
+    const tmp = `${exe}.signed`;
+    const args = ['sign', '-pkcs12', pfx, '-h', 'sha256', '-n', 'Down, Down, Down',
+      '-i', 'https://downdowndown.netlify.app', '-ts', stamp, '-in', exe, '-out', tmp];
+    if (pass) args.push('-pass', pass);
+    try {
+      run(tool.bin, args);
+    } catch (err) {
+      fs.rmSync(tmp, { force: true });
+      throw err;
+    }
+    fs.rmSync(exe, { force: true });
+    fs.renameSync(tmp, exe);
+  }
+  console.log(`signed downloads/DownDownDown-Setup.exe with ${tool.kind}`);
+}
+
 const exeOut = path.join(outDir, 'DownDownDown-Setup.exe');
 const makensis = findMakensis();
 if (makensis) {
@@ -57,6 +106,7 @@ if (makensis) {
     if (fs.existsSync(share)) env.NSISDIR = share;
   }
   run(makensis, ['-V2', `-DOUTFILE=${exeOut}`, 'installer.nsi'], { cwd: stage, env });
+  signInstaller(exeOut);
   console.log(`built downloads/DownDownDown-Setup.exe (${(fs.statSync(exeOut).size / 1048576).toFixed(1)} MB)`);
 } else {
   console.warn('makensis not found: skipped DownDownDown-Setup.exe (install NSIS, or set MAKENSIS)');

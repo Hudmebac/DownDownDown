@@ -8,3 +8,7 @@ Thumbs.db
 # playtest leftovers
 .preview-server.pid
 artifacts/
+
+# code-signing certificates
+*.pfx
+*.p12

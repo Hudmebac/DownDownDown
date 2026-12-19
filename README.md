@@ -13,7 +13,7 @@
 ## 🎮 Play
 
 - **[downdowndown.netlify.app](https://downdowndown.netlify.app)** — play the live build in a browser, no install. The title screen also links to the download.
-- **[Download for Windows](downloads/DownDownDown-Setup.exe)** — the installer. Pick a folder, click Install, then click Finish and the game opens. Desktop and Start Menu shortcuts are added. No administrator password needed. Windows may warn that the file is not commonly downloaded because the installer is new and unsigned: choose **Keep**, then **More info** → **Run anyway**.
+- **[Download for Windows](downloads/DownDownDown-Setup.exe)** — the installer. Pick a folder, click Install, then click Finish and the game opens. Desktop and Start Menu shortcuts are added. No administrator password needed. Windows may warn that the file is not commonly downloaded because the installer is not signed yet: choose **Keep**, then **More info** → **Run anyway**. To remove that warning, sign the installer (see [Signing the installer](#-signing-the-installer)).
 - **[Portable zip](downloads/DownDownDown-Portable.zip)** — the same files without an installer. Unzip anywhere and run `Play Down Down Down.cmd`.
 - **`DownDownDown.html`** — the entire game in one file. Double-click it. No server, no install.
 - **`dist/index.html`** — the same build laid out for hosting, with the soundtrack beside it.
@@ -141,7 +141,7 @@ ARCHITECTURE.md          deeper notes on the loop, states, chunks and save forma
 npm start                     # python -m http.server 8080 → http://localhost:8080/
 npm run smoke                 # headless boot + ~60 s of scripted gameplay
 node tools/build-single.mjs   # rebuild DownDownDown.html and dist/
-npm run desktop               # rebuild downloads/ Setup.exe and Portable.zip (needs NSIS for the installer)
+npm run desktop               # rebuild downloads/ Setup.exe and Portable.zip (needs NSIS; signs Setup.exe when SIGN_PFX is set)
 ```
 
 > 🔨 `tools/build-single.mjs` inlines the HTML template, CSS and every ES module into `DownDownDown.html`. Run it after touching anything in `js/` or `css/`, or the single-file build will be stale.
@@ -149,6 +149,62 @@ npm run desktop               # rebuild downloads/ Setup.exe and Portable.zip (n
 > 🧪 `npm run smoke` stubs the DOM and canvas, boots a real `Game`, plays scripted input through jump, gem, hazard, purchase and results flows and renders every screen. It is the quickest way to catch a broken module or NaN physics.
 >
 > 🎛️ All tuning lives in `js/game/config.js`: `PHYS`, `SCORE`, `STORM`, `BIOMES`, `CHARACTERS`, `TRAILS`, `MISSION_POOL`, `ECONOMY`, `TOUCH`.
+
+---
+
+## 🔏 Signing the Installer
+
+A code-signing certificate tells Windows who made the installer. You need a certificate file (`.pfx` or `.p12`) from a certificate authority. When the build sees the certificate, it signs `DownDownDown-Setup.exe` automatically. You do not need to buy anything to use these steps; use your own certificate when you have one.
+
+1. Install a signing tool.
+   - **Windows:** install the Windows SDK. It includes `signtool`.
+   - **Linux or macOS:** install `osslsigncode` (`sudo apt install osslsigncode` or `brew install osslsigncode`).
+2. Save the certificate file outside the project folder, for example `C:\certs\downdown.pfx`. Keep it private. Do not commit it. `.gitignore` ignores `*.pfx` and `*.p12` files.
+3. Open a terminal in the project folder and set two environment variables for that window.
+
+   **PowerShell:**
+
+   ```powershell
+   $env:SIGN_PFX = "C:\certs\downdown.pfx"
+   $env:SIGN_PFX_PASS = "your-certificate-password"
+   npm run desktop
+   ```
+
+   **Bash:**
+
+   ```bash
+   export SIGN_PFX=/path/to/downdown.pfx
+   export SIGN_PFX_PASS='your-certificate-password'
+   npm run desktop
+   ```
+
+4. The build builds the installer, signs it, and copies the signed file to `downloads/DownDownDown-Setup.exe` and `dist/downloads/DownDownDown-Setup.exe`.
+   - If `SIGN_PFX` is not set, the build skips signing and prints a note.
+   - If signing fails, the build stops with an error.
+5. Check the signature:
+
+   ```powershell
+   signtool verify /pa downloads\DownDownDown-Setup.exe
+   ```
+
+   or
+
+   ```bash
+   osslsigncode verify -in downloads/DownDownDown-Setup.exe
+   ```
+
+6. Commit `downloads/DownDownDown-Setup.exe`. Netlify deploys it on the next push.
+
+Optional environment variables:
+
+| Variable | Use |
+| :--- | :--- |
+| `SIGN_PFX_PASS` | Password for the certificate file. Leave it unset if the file has no password. |
+| `SIGN_TIMESTAMP` | Timestamp server URL. Default: `http://timestamp.digicert.com`. |
+| `SIGNTOOL` | Full path to `signtool.exe`, if it is not on the PATH. |
+| `OSSLSIGNCODE` | Full path to `osslsigncode`, if it is not on the PATH. |
+
+The build signs files from a `.pfx` or `.p12` file. If your certificate is on a hardware token, the build cannot read it directly.
 
 ---
 
